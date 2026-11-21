@@ -7,6 +7,7 @@ const ffmpegPath = require("ffmpeg-static")
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys")
 const { execSync } = require("child_process")
 const { Image } = require("node-webpmux")
+const { getStickerAuthor, getStickerPack } = require("../../lib/phone")
 
 ffmpeg.setFfmpegPath(ffmpegPath)
 
@@ -28,7 +29,7 @@ const buildExifBuffer = (pack, author) => {
 // isVideo: false = gambar biasa, true = video/gif animasi
 // keepSize: true = pertahankan ukuran asli (max 512 di sisi terbesar, scale proporsional)
 //           false = paksa square 512x512 (legacy, tidak dipakai di s/smeme)
-async function makeSticker(buffer, isVideo = false, pack = "RyzuBot", author = "+62 882-1064-7338") {
+async function makeSticker(buffer, isVideo = false, pack = getStickerPack(), author = getStickerAuthor()) {
   const webp = require("node-webpmux")
 
   // tmp/ tidak ikut git (ada di .gitignore), jadi bisa belum ada di mesin baru.
@@ -415,8 +416,8 @@ module.exports = {
       if (!q.includes("|")) return reply(`Format: ${prefix}wm Pack|Author`)
 
       let [pack, author] = q.split("|")
-      pack = pack.trim() || ""
-      author = author.trim() || ""
+      pack = pack.trim() || getStickerPack()
+      author = author.trim() || getStickerAuthor()
 
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")

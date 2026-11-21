@@ -563,6 +563,8 @@ async function connectToWhatsApp() {
       askedNumber = true
       botConnected = true
       if (reconnectCount > 0) console.log(chalk.gray(`[HEALTH] reconnected (#${reconnectCount})`))
+      // Simpan nomor yang benar-benar tersambung, dipakai untuk watermark stiker.
+      global.BOT_JID_NUMBER = ryzu.user?.id?.split(":")[0] || null
       console.log(chalk.green("\n✅ Ryzu Bot Berhasil Terhubung ke WhatsApp!"))
       console.log(chalk.cyan(`📱 Nomor: ${ryzu.user?.id?.split(":")[0] || "Unknown"}`))
       console.log(chalk.cyan(`⏰ Waktu: ${new Date().toLocaleString("id-ID")}\n`))
