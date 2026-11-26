@@ -326,6 +326,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
       msg.message?.extendedTextMessage?.text ||
       msg.message?.imageMessage?.caption ||
       msg.message?.videoMessage?.caption ||
+      msg.message?.audioMessage?.caption ||
+      msg.message?.documentMessage?.caption ||
+      msg.message?.documentWithCaptionMessage?.message?.documentMessage?.caption ||
       msg.message?.buttonsResponseMessage?.selectedDisplayText ||
       msg.message?.listResponseMessage?.singleSelectReply?.selectedRowId ||
       msg.message?.listResponseMessage?.title ||

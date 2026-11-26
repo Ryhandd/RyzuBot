@@ -177,6 +177,8 @@ function getSubMenuText(sub, prefix) {
 
 ┌  ◦ *BUAT STICKER*
 │  ◦ ${prefix}sticker / s — Buat sticker dari gambar/video
+│  ◦ ${prefix}sa — Buat audio sticker (pasangkan gambar + audio)
+│  ◦ ${prefix}sacancel — Batalkan pairing audio sticker
 │  ◦ ${prefix}smeme — Buat sticker meme teks (reply gambar)
 │  ◦ ${prefix}toimg — Ubah stiker menjadi file gambar
 │  ◦ ${prefix}wm <pack|author> — Ganti watermark sticker
@@ -184,6 +186,7 @@ function getSubMenuText(sub, prefix) {
 
 💡 *Cara Pakai:*
 ┌  ◦ Kirim/reply gambar dengan ketik ${prefix}sticker
+│  ◦ Kirim gambar lalu audio dengan ${prefix}sa (atau sebaliknya)
 │  ◦ Kirim/reply stiker dengan ketik ${prefix}toimg
 └  ◦ Ketik ${prefix}qc diikuti teks Anda
 
