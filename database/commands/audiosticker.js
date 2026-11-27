@@ -1,69 +1,88 @@
 /**
- * .sa — Audio Sticker Command
+ * .sa — Native WhatsApp Sound Sticker Command
  *
- * Menggabungkan gambar/video dengan audio menjadi sepasang sticker + audio.
- * Mendukung dua urutan: gambar dulu lalu audio, atau audio dulu lalu gambar.
+ * Membuat satu pesan Sound Sticker native WhatsApp (bukan stiker + audio terpisah):
+ * - Video (≤5 detik, wajib memiliki audio) → langsung diproses menjadi animated Sound Sticker
+ * - Foto → disimpan sebagai pending, lalu pasangkan dengan audio (≤10 detik) via .sa
+ * - Reply pesan (quotedMessage) → mendukung foto, video, audio, dan document media
  *
- * .sacancel — Membatalkan pending pairing
+ * .sacancel — Membatalkan pending pairing foto/audio
  */
+
+"use strict"
 
 const fs = require("fs")
 const path = require("path")
 const crypto = require("crypto")
-const { execSync } = require("child_process")
+const { spawnSync } = require("child_process")
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys")
+const { sendSoundSticker, MAX_SOUND_STICKER_AUDIO_BYTES } = require("../../lib/soundSticker")
+const { buildExifBuffer } = require("../../lib/exif")
+const { getStickerPack, getStickerAuthor } = require("../../lib/phone")
 
 // ── CONSTANTS ──
 const PAIRING_TIMEOUT_MS = 5 * 60 * 1000     // 5 menit
-const MAX_FILE_SIZE = 8 * 1024 * 1024         // 8 MB per media
-const MAX_AUDIO_DURATION_S = 120              // 2 menit
-const MAX_VIDEO_DURATION_S = 15               // 15 detik (sticker video pendek)
-const MAX_CONCURRENT_FFMPEG = 3               // batas FFmpeg paralel
+const MAX_VIDEO_DURATION = 5                 // detik (toleransi kontainer 0.05s)
+const MAX_VIDEO_DURATION_TOLERANCE = 5.05
+const MAX_AUDIO_DURATION = 10                // detik
+const MAX_FILE_SIZE = 16 * 1024 * 1024       // 16 MB
+const MAX_WEBP_BYTES = 480 * 1024            // optimasi animated WebP agar ringan
+const MAX_CONCURRENT_JOBS = 3
 
 const TMP_DIR = path.join(process.cwd(), "tmp")
 
+// Resolve biner FFmpeg (prioritas ffmpeg-static agar lintas OS)
+const FFMPEG_BIN = (() => {
+  try {
+    const p = require("ffmpeg-static")
+    if (p && fs.existsSync(p)) return p
+  } catch (_) {}
+  return "ffmpeg"
+})()
+
 // ── PENDING PAIRING STATE ──
-// Key: `${senderJid}::${chatJid}` → { type, buffer, filePath, timer, locked }
+// Key: `${senderJid}::${chatJid}` → { type: "photo"|"audio", filePath, timer, locked, createdAt }
 const pendingPairings = new Map()
 
-// ── CONCURRENT FFMPEG LIMITER ──
-let activeFfmpeg = 0
-const ffmpegQueue = []
+// ── CONCURRENT JOB LIMITER ──
+let activeJobs = 0
+const jobQueue = []
 
-function acquireFfmpeg() {
+function acquireJob() {
   return new Promise((resolve) => {
-    if (activeFfmpeg < MAX_CONCURRENT_FFMPEG) {
-      activeFfmpeg++
+    if (activeJobs < MAX_CONCURRENT_JOBS) {
+      activeJobs++
       resolve()
     } else {
-      ffmpegQueue.push(resolve)
+      jobQueue.push(resolve)
     }
   })
 }
 
-function releaseFfmpeg() {
-  activeFfmpeg--
-  if (ffmpegQueue.length > 0) {
-    activeFfmpeg++
-    ffmpegQueue.shift()()
+function releaseJob() {
+  activeJobs = Math.max(0, activeJobs - 1)
+  if (jobQueue.length > 0) {
+    activeJobs++
+    jobQueue.shift()()
   }
 }
 
-// ── HELPERS ──
-
+// ── FILE & PAIRING HELPERS ──
 function ensureTmp() {
   if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true })
 }
 
-function tmpPath(name) {
+function tmpFile(name) {
   return path.join(TMP_DIR, name)
 }
 
-function safeUnlink(filePath) {
-  try { if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath) } catch (_) {}
+function safeUnlink(fp) {
+  try {
+    if (fp && fs.existsSync(fp)) fs.unlinkSync(fp)
+  } catch (_) {}
 }
 
-function pairingKey(sender, chat) {
+function pairKey(sender, chat) {
   return `${sender}::${chat}`
 }
 
@@ -75,486 +94,512 @@ function clearPairing(key) {
   pendingPairings.delete(key)
 }
 
-async function downloadMedia(media, type) {
-  const stream = await downloadContentFromMessage(media, type)
+function setPendingPairing(key, data) {
+  clearPairing(key)
+  const timer = setTimeout(() => clearPairing(key), PAIRING_TIMEOUT_MS)
+  timer.unref?.()
+  pendingPairings.set(key, {
+    ...data,
+    timer,
+    locked: false,
+    createdAt: Date.now(),
+  })
+}
+
+// ── MEDIA DOWNLOAD ──
+async function downloadMedia(mediaMsg, type) {
+  if (!mediaMsg || (!mediaMsg.url && !mediaMsg.directPath)) {
+    throw new Error("Media tidak tersedia atau sudah kedaluwarsa.")
+  }
+  const stream = await downloadContentFromMessage(mediaMsg, type)
   const chunks = []
   let size = 0
   for await (const chunk of stream) {
     size += chunk.length
-    if (size > MAX_FILE_SIZE) throw new Error("File terlalu besar (maks 8 MB)")
+    if (size > MAX_FILE_SIZE) {
+      throw new Error(`File terlalu besar (maks ${MAX_FILE_SIZE / 1024 / 1024} MB)`)
+    }
     chunks.push(chunk)
   }
-  return Buffer.concat(chunks, size)
+  const buf = Buffer.concat(chunks, size)
+  if (!buf.length) throw new Error("File media kosong atau rusak.")
+  return buf
 }
 
-/**
- * Probe durasi file media menggunakan ffprobe
- */
-function probeDuration(filePath) {
-  try {
-    const out = execSync(
-      `ffprobe -v error -show_entries format=duration -of csv=p=0 "${filePath}"`,
-      { encoding: "utf-8", timeout: 10000 }
-    ).trim()
-    return parseFloat(out) || 0
-  } catch (_) {
-    return 0
-  }
-}
-
-/**
- * Cek apakah video memiliki audio stream
- */
-function videoHasAudio(filePath) {
-  try {
-    const out = execSync(
-      `ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 "${filePath}"`,
-      { encoding: "utf-8", timeout: 10000 }
-    ).trim()
-    return out.includes("audio")
-  } catch (_) {
-    return false
-  }
-}
-
-/**
- * Ekstrak audio dari video → opus ogg
- */
-function extractAudioFromVideo(videoPath, outputPath) {
-  execSync(
-    `ffmpeg -y -i "${videoPath}" -vn -acodec libopus -b:a 64k "${outputPath}"`,
-    { stdio: "pipe", timeout: 30000 }
+// ── FFPROBE / FFMPEG MEDIA INSPECTION ──
+function probeMedia(fp) {
+  // Coba ffprobe dulu
+  const r = spawnSync(
+    "ffprobe",
+    [
+      "-v", "error",
+      "-show_entries", "format=duration:stream=codec_type",
+      "-of", "json",
+      fp,
+    ],
+    { encoding: "utf8", timeout: 15000 }
   )
+
+  if (!r.error && r.status === 0 && r.stdout) {
+    try {
+      const info = JSON.parse(r.stdout)
+      const duration = parseFloat(info.format?.duration) || 0
+      const streams = Array.isArray(info.streams) ? info.streams : []
+      const hasAudio = streams.some((s) => s.codec_type === "audio")
+      const hasVideo = streams.some((s) => s.codec_type === "video")
+      return { valid: true, duration, hasAudio, hasVideo }
+    } catch (_) {}
+  }
+
+  // Fallback jika ffprobe tidak ada di PATH: baca output `ffmpeg -i`
+  const fb = spawnSync(FFMPEG_BIN, ["-i", fp], { encoding: "utf8", timeout: 15000 })
+  const errText = fb.stderr || ""
+  if (/Invalid data found|No such file|could not find codec/i.test(errText)) {
+    return { valid: false, duration: 0, hasAudio: false, hasVideo: false }
+  }
+  let duration = 0
+  const m = errText.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
+  if (m) {
+    duration = parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3])
+  }
+  const hasAudio = /Stream\s+#\d+:\d+.*:\s*Audio:/i.test(errText)
+  const hasVideo = /Stream\s+#\d+:\d+.*:\s*Video:/i.test(errText)
+  return { valid: hasAudio || hasVideo || duration > 0, duration, hasAudio, hasVideo }
 }
 
-/**
- * Konversi audio ke format Opus OGG (kompatibel WhatsApp audio message)
- */
+// ── FFMPEG CONVERTERS (contain + alpha transparan, tanpa black matte) ──
+
+// format=rgba menjaga alpha sumber (PNG/WebP/MOV transparan) dan memastikan area pad
+// benar-benar transparan (alpha=0), bukan yuv420p black bar.
+const CONTAIN_WEBP_FILTER =
+  "format=rgba," +
+  "scale=w=512:h=512:force_original_aspect_ratio=decrease," +
+  "pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000"
+
+function convertVideoToWebP(inputPath, outputPath) {
+  const presets = [
+    { fps: 15, quality: 75 },
+    { fps: 12, quality: 55 },
+    { fps: 10, quality: 40 },
+  ]
+
+  let lastErr = ""
+  for (const { fps, quality } of presets) {
+    const args = [
+      "-y", "-i", inputPath,
+      "-vf", `${CONTAIN_WEBP_FILTER},fps=${fps}`,
+      "-vcodec", "libwebp",
+      "-loop", "0",
+      "-preset", "default",
+      "-an",
+      "-vsync", "0",
+      "-compression_level", "4",
+      "-quality", String(quality),
+      "-t", String(MAX_VIDEO_DURATION),
+      outputPath,
+    ]
+    const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 60000 })
+    if (r.status !== 0) {
+      lastErr = r.stderr?.toString() || "unknown ffmpeg error"
+      throw new Error("FFmpeg gagal konversi video ke WebP: " + lastErr.slice(-200))
+    }
+    if (fs.existsSync(outputPath) && fs.statSync(outputPath).size <= MAX_WEBP_BYTES) {
+      return
+    }
+  }
+}
+
+function convertImageToWebP(inputPath, outputPath) {
+  const args = [
+    "-y", "-i", inputPath,
+    "-vf", CONTAIN_WEBP_FILTER,
+    "-vcodec", "libwebp",
+    "-lossless", "0",
+    "-quality", "82",
+    outputPath,
+  ]
+  const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 30000 })
+  if (r.status !== 0) {
+    const err = r.stderr?.toString() || "unknown ffmpeg error"
+    throw new Error("FFmpeg gagal konversi foto ke WebP: " + err.slice(-200))
+  }
+}
+
 function convertAudioToOpus(inputPath, outputPath) {
-  execSync(
-    `ffmpeg -y -i "${inputPath}" -acodec libopus -b:a 64k -vn "${outputPath}"`,
-    { stdio: "pipe", timeout: 30000 }
-  )
+  // -vn -sn -dn -map 0:a:0 penting agar cover art (mis. di MP3) tidak ikut masuk sebagai stream video Theora di OGG
+  const bitrates = ["64k", "48k", "32k"]
+  for (const bitrate of bitrates) {
+    const args = [
+      "-y", "-i", inputPath,
+      "-vn", "-sn", "-dn",
+      "-map", "0:a:0",
+      "-c:a", "libopus",
+      "-b:a", bitrate,
+      "-ar", "48000",
+      "-ac", "1",
+      outputPath,
+    ]
+    const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 30000 })
+    if (r.status !== 0) {
+      const err = r.stderr?.toString() || "unknown ffmpeg error"
+      throw new Error("FFmpeg gagal konversi audio ke OGG/Opus: " + err.slice(-200))
+    }
+    if (fs.existsSync(outputPath) && fs.statSync(outputPath).size <= MAX_SOUND_STICKER_AUDIO_BYTES) {
+      return
+    }
+  }
+  throw new Error("Ukuran audio setelah kompresi masih terlalu besar untuk Sound Sticker (maks ~950 KB).")
+}
+
+async function addStickerExif(webpBuffer) {
+  try {
+    const { Image } = require("node-webpmux")
+    const img = new Image()
+    await img.load(webpBuffer)
+    img.exif = buildExifBuffer(getStickerPack(), getStickerAuthor())
+    return await img.save(null)
+  } catch (_) {
+    return webpBuffer
+  }
+}
+
+// ── MEDIA DETECTION (pesan langsung & quoted message) ──
+
+function unwrapMessage(raw) {
+  let m = raw
+  for (let i = 0; i < 4 && m; i++) {
+    if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message
+    else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message
+    else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message
+    else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message
+    else if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message
+    else break
+  }
+  return m || null
+}
+
+function detectMedia(rawMessage) {
+  const m = unwrapMessage(rawMessage)
+  if (!m) return { visual: null, audio: null }
+
+  let visual = null
+  let audio = null
+
+  if (m.imageMessage) {
+    visual = { media: m.imageMessage, kind: "photo", dlType: "image" }
+  } else if (m.videoMessage) {
+    visual = { media: m.videoMessage, kind: "video", dlType: "video" }
+  } else if (m.audioMessage) {
+    audio = { media: m.audioMessage, dlType: "audio" }
+  } else if (m.documentMessage) {
+    const doc = m.documentMessage
+    const mime = (doc.mimetype || "").toLowerCase()
+    const fname = (doc.fileName || "").toLowerCase()
+
+    if (mime.startsWith("video/") || /\.(mp4|mov|mkv|webm|avi)$/i.test(fname)) {
+      visual = { media: doc, kind: "video", dlType: "document" }
+    } else if (mime.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)$/i.test(fname)) {
+      // GIF dokumen diperlakukan sebagai video agar animasi tetap jalan
+      const isGif = mime === "image/gif" || fname.endsWith(".gif")
+      visual = { media: doc, kind: isGif ? "video" : "photo", dlType: "document" }
+    } else if (mime.startsWith("audio/") || /\.(mp3|ogg|opus|m4a|aac|wav|flac)$/i.test(fname)) {
+      audio = { media: doc, dlType: "document" }
+    }
+  }
+
+  return { visual, audio }
 }
 
 /**
- * Buat sticker WebP dari buffer gambar/video
- * Re-use createSticker dari lib/sticker.js
+ * Bangun object quoted kompatibel { key, message } untuk mengirim balasan/quote
+ * ke pesan pemicu (atau pesan media yang di-reply).
  */
-async function makeSticker(buffer, isVideo = false) {
-  const { createSticker } = require("../../lib/sticker")
-  return await createSticker(buffer, { isVideo })
+function buildReplyQuote(msg) {
+  if (!msg?.key?.id || !msg?.message) return null
+  return msg
 }
 
-// ── DETECT MEDIA TYPE ──
+// ── CORE PROCESSORS ──
 
-function detectVisualMedia(msg) {
-  const m = msg.message
-  if (!m) return null
+async function processVideoSoundSticker(ctx, videoBuffer) {
+  const { ryzu, from, msg, reply } = ctx
+  const id = crypto.randomBytes(6).toString("hex")
+  const tmpFiles = []
 
-  // Langsung di pesan
-  if (m.imageMessage) return { media: m.imageMessage, type: "image" }
-  if (m.videoMessage) return { media: m.videoMessage, type: "video" }
+  await acquireJob()
+  try {
+    const videoPath = tmpFile(`sa_vid_${id}.bin`)
+    const webpPath = tmpFile(`sa_vid_${id}.webp`)
+    const audioPath = tmpFile(`sa_vid_${id}.ogg`)
+    tmpFiles.push(videoPath, webpPath, audioPath)
+    fs.writeFileSync(videoPath, videoBuffer)
 
-  return null
-}
-
-function detectAudioMedia(msg) {
-  const m = msg.message
-  if (!m) return null
-
-  if (m.audioMessage) return { media: m.audioMessage, type: "audio" }
-  // Cek juga document dengan mimetype audio
-  if (m.documentMessage) {
-    const mime = (m.documentMessage.mimetype || "").toLowerCase()
-    if (mime.startsWith("audio/") || mime.includes("mp3") || mime.includes("ogg") || mime.includes("m4a") || mime.includes("aac") || mime.includes("opus")) {
-      return { media: m.documentMessage, type: "document" }
+    const info = probeMedia(videoPath)
+    if (!info.valid || !info.hasVideo) {
+      return reply("❌ File video tidak valid atau rusak.")
     }
-  }
-  // Cek documentWithCaptionMessage
-  if (m.documentWithCaptionMessage?.message?.documentMessage) {
-    const docMsg = m.documentWithCaptionMessage.message.documentMessage
-    const mime = (docMsg.mimetype || "").toLowerCase()
-    if (mime.startsWith("audio/") || mime.includes("mp3") || mime.includes("ogg") || mime.includes("m4a") || mime.includes("aac") || mime.includes("opus")) {
-      return { media: docMsg, type: "document" }
+    if (info.duration > MAX_VIDEO_DURATION_TOLERANCE) {
+      return reply("❌ Durasi video maksimal 5 detik untuk Sound Sticker. Video kamu terlalu panjang.")
     }
-  }
+    if (!info.hasAudio) {
+      return reply("❌ Video ini tidak memiliki audio. Kirim video yang memiliki suara.")
+    }
 
-  return null
+    await reply("⏳ Memproses Sound Sticker dari video...")
+
+    convertVideoToWebP(videoPath, webpPath)
+    const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
+
+    convertAudioToOpus(videoPath, audioPath)
+    const opusBuf = fs.readFileSync(audioPath)
+    const audioInfo = probeMedia(audioPath)
+    const audioDur = audioInfo.duration || info.duration || 1
+
+    await sendSoundSticker(ryzu, from, webpBuf, opusBuf, {
+      isAnimated: true,
+      durationSeconds: audioDur,
+      quoted: buildReplyQuote(msg),
+    })
+    await ryzu.sendMessage(from, { text: "✅ Sound Sticker berhasil dibuat!" }, { quoted: msg })
+  } catch (e) {
+    console.error("[SA] Video processing error:", e)
+    await reply(`❌ Gagal membuat Sound Sticker: ${e.message}`)
+  } finally {
+    releaseJob()
+    tmpFiles.forEach(safeUnlink)
+  }
 }
 
-// ── MAIN COMMAND ──
+async function processPhotoAudioSoundSticker(ctx, photoBuffer, audioBuffer) {
+  const { ryzu, from, msg, reply } = ctx
+  const id = crypto.randomBytes(6).toString("hex")
+  const tmpFiles = []
+
+  await acquireJob()
+  try {
+    const photoPath = tmpFile(`sa_img_${id}.bin`)
+    const webpPath = tmpFile(`sa_img_${id}.webp`)
+    const rawAudio = tmpFile(`sa_aud_${id}.bin`)
+    const opusPath = tmpFile(`sa_aud_${id}.ogg`)
+    tmpFiles.push(photoPath, webpPath, rawAudio, opusPath)
+
+    fs.writeFileSync(photoPath, photoBuffer)
+    fs.writeFileSync(rawAudio, audioBuffer)
+
+    const audioInfo = probeMedia(rawAudio)
+    if (!audioInfo.valid || !audioInfo.hasAudio) {
+      return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")
+    }
+    if (audioInfo.duration > MAX_AUDIO_DURATION + 0.05) {
+      return reply(`❌ Durasi audio maksimal ${MAX_AUDIO_DURATION} detik untuk Sound Sticker (${Math.round(audioInfo.duration)}s).`)
+    }
+
+    await reply("⏳ Memproses Sound Sticker dari foto + audio...")
+
+    convertImageToWebP(photoPath, webpPath)
+    const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
+
+    convertAudioToOpus(rawAudio, opusPath)
+    const opusBuf = fs.readFileSync(opusPath)
+    const opusInfo = probeMedia(opusPath)
+
+    await sendSoundSticker(ryzu, from, webpBuf, opusBuf, {
+      isAnimated: false,
+      durationSeconds: opusInfo.duration || audioInfo.duration || 1,
+      quoted: buildReplyQuote(msg),
+    })
+    await ryzu.sendMessage(from, { text: "✅ Sound Sticker berhasil dibuat!" }, { quoted: msg })
+  } catch (e) {
+    console.error("[SA] Photo+Audio processing error:", e)
+    await reply(`❌ Gagal membuat Sound Sticker: ${e.message}`)
+  } finally {
+    releaseJob()
+    tmpFiles.forEach(safeUnlink)
+  }
+}
+
+// ── COMMAND EXPORT ──
 
 module.exports = {
   name: "sa",
   alias: ["sacancel"],
   category: "tools",
 
+  // Diekspor untuk automated testing
+  _internals: {
+    pendingPairings,
+    pairKey,
+    clearPairing,
+    probeMedia,
+    convertVideoToWebP,
+    convertImageToWebP,
+    convertAudioToOpus,
+    detectMedia,
+    unwrapMessage,
+    MAX_VIDEO_DURATION,
+    MAX_AUDIO_DURATION,
+    PAIRING_TIMEOUT_MS,
+  },
+
   async execute(ctx) {
-    const { ryzu, msg, from, sender, command, reply, prefix } = ctx
+    const { msg, from, sender, command, reply, prefix, quoted } = ctx
+    const key = pairKey(sender, from)
 
     // ── .sacancel ──
     if (command === "sacancel") {
-      const key = pairingKey(sender, from)
       if (pendingPairings.has(key)) {
         clearPairing(key)
-        return reply("✅ Pairing audio sticker dibatalkan.")
+        return reply("✅ Pairing Sound Sticker dibatalkan.")
       }
       return reply("❌ Tidak ada pending pairing yang aktif.")
     }
 
     // ── .sa ──
-    const key = pairingKey(sender, from)
-    const existing = pendingPairings.get(key)
-
-    // Cek apakah sudah ada pairing yang sedang diproses (locked)
-    if (existing?.locked) {
-      return reply("⏳ Pairing sebelumnya masih diproses. Tunggu sebentar...")
-    }
-
-    const visual = detectVisualMedia(msg)
-    const audio = detectAudioMedia(msg)
-
-    // Tidak ada media sama sekali
-    if (!visual && !audio) {
-      if (existing) {
-        const need = existing.type === "visual" ? "audio" : "gambar/video"
-        return reply(`⏳ Kamu sudah mengirim ${existing.type === "visual" ? "gambar/video" : "audio"}.\nSekarang kirim ${need} dengan caption *${prefix}sa* untuk memasangkannya.\n\nUntuk membatalkan: *${prefix}sacancel*`)
-      }
-      return reply(
-        `🎵 *Audio Sticker*\n\n` +
-        `Kirim gambar/video/audio dengan caption *${prefix}sa*\n` +
-        `untuk membuat pasangan sticker + audio.\n\n` +
-        `📌 Urutan bebas: gambar dulu atau audio dulu.\n` +
-        `⏰ Batas waktu pairing: 5 menit.\n` +
-        `❌ Batalkan: *${prefix}sacancel*`
-      )
-    }
-
     ensureTmp()
-    const id = crypto.randomBytes(6).toString("hex")
+    const existing = pendingPairings.get(key)
+    if (existing?.locked) {
+      return reply("⏳ Sound Sticker kamu masih diproses. Tunggu sebentar...")
+    }
 
-    // ── CASE 1: User mengirim VISUAL (gambar/video) ──
-    if (visual) {
-      // Cek apakah ada pending audio → pair!
-      if (existing && existing.type === "audio") {
-        return await processPairing(ctx, key, existing, visual, "visual")
-      }
+    // Deteksi media pada pesan langsung dan pesan yang di-reply (quoted)
+    const direct = detectMedia(msg?.message)
+    const quotedFound = quoted ? detectMedia(quoted) : { visual: null, audio: null }
 
-      // Belum ada pending → simpan visual sebagai pending
+    const visual = direct.visual || quotedFound.visual
+    const audio = direct.audio || quotedFound.audio
+
+    // 1. Jika pesan langsung berisi photo DAN quoted berisi audio (atau sebaliknya),
+    //    langsung pasangkan tanpa butuh langkah tambahan!
+    if (direct.visual?.kind === "photo" && quotedFound.audio) {
       try {
-        // Kalau sudah ada pending visual, hapus dulu
-        if (existing && existing.type === "visual") clearPairing(key)
-
-        const buffer = await downloadMedia(visual.media, visual.type)
-
-        // Validasi video
-        if (visual.type === "video") {
-          const tmpFile = tmpPath(`sa_vprobe_${id}.mp4`)
-          fs.writeFileSync(tmpFile, buffer)
-          const dur = probeDuration(tmpFile)
-          if (dur > MAX_VIDEO_DURATION_S) {
-            safeUnlink(tmpFile)
-            return reply(`❌ Video terlalu panjang (${Math.round(dur)}s). Maksimal ${MAX_VIDEO_DURATION_S} detik.`)
-          }
-
-          // Cek apakah video punya audio
-          const hasAudio = videoHasAudio(tmpFile)
-          safeUnlink(tmpFile)
-
-          // Simpan info
-          const filePath = tmpPath(`sa_visual_${id}`)
-          fs.writeFileSync(filePath, buffer)
-
-          const timer = setTimeout(() => {
-            clearPairing(key)
-          }, PAIRING_TIMEOUT_MS)
-          timer.unref?.()
-
-          pendingPairings.set(key, {
-            type: "visual",
-            mediaType: "video",
-            hasAudio,
-            buffer,
-            filePath,
-            timer,
-            locked: false,
-            createdAt: Date.now()
-          })
-
-          let extraMsg = ""
-          if (hasAudio) {
-            extraMsg = "\n\n💡 Video ini memiliki audio. Jika ingin menggunakan audio bawaan video, kirim *pesan teks* `.sa audio` sebagai gantinya."
-          }
-
-          return reply(`🎬 Video diterima! Sekarang kirim file audio dengan perintah *${prefix}sa* untuk memasangkannya.${extraMsg}\n\n⏰ Batas waktu: 5 menit\n❌ Batalkan: *${prefix}sacancel*`)
-
-        } else {
-          // Gambar biasa
-          const filePath = tmpPath(`sa_visual_${id}`)
-          fs.writeFileSync(filePath, buffer)
-
-          const timer = setTimeout(() => {
-            clearPairing(key)
-          }, PAIRING_TIMEOUT_MS)
-          timer.unref?.()
-
-          pendingPairings.set(key, {
-            type: "visual",
-            mediaType: "image",
-            hasAudio: false,
-            buffer,
-            filePath,
-            timer,
-            locked: false,
-            createdAt: Date.now()
-          })
-
-          return reply(`🖼️ Gambar diterima! Sekarang kirim file audio dengan perintah *${prefix}sa* untuk memasangkannya.\n\n⏰ Batas waktu: 5 menit\n❌ Batalkan: *${prefix}sacancel*`)
-        }
-
+        const [photoBuf, audioBuf] = await Promise.all([
+          downloadMedia(direct.visual.media, direct.visual.dlType),
+          downloadMedia(quotedFound.audio.media, quotedFound.audio.dlType),
+        ])
+        clearPairing(key)
+        return await processPhotoAudioSoundSticker(ctx, photoBuf, audioBuf)
       } catch (e) {
-        console.error("[SA] Error menyimpan visual:", e.message)
+        return reply(`❌ Gagal mengunduh media: ${e.message}`)
+      }
+    }
+    if (direct.audio && quotedFound.visual?.kind === "photo") {
+      try {
+        const [photoBuf, audioBuf] = await Promise.all([
+          downloadMedia(quotedFound.visual.media, quotedFound.visual.dlType),
+          downloadMedia(direct.audio.media, direct.audio.dlType),
+        ])
+        clearPairing(key)
+        return await processPhotoAudioSoundSticker(ctx, photoBuf, audioBuf)
+      } catch (e) {
         return reply(`❌ Gagal mengunduh media: ${e.message}`)
       }
     }
 
-    // ── CASE 2: User mengirim AUDIO ──
-    if (audio) {
-      // Cek apakah ada pending visual → pair!
-      if (existing && existing.type === "visual") {
-        return await processPairing(ctx, key, existing, audio, "audio")
+    // 2. VIDEO (langsung proses menggunakan audio asli video, tanpa pairing)
+    if (visual?.kind === "video") {
+      try {
+        const videoBuf = await downloadMedia(visual.media, visual.dlType)
+        return await processVideoSoundSticker(ctx, videoBuf)
+      } catch (e) {
+        return reply(`❌ Gagal mengunduh video: ${e.message}`)
+      }
+    }
+
+    // 3. FOTO
+    if (visual?.kind === "photo") {
+      // Jika sudah ada pending audio milik user di chat ini → langsung gabungkan
+      if (existing && existing.type === "audio") {
+        existing.locked = true
+        clearTimeout(existing.timer)
+        try {
+          const photoBuf = await downloadMedia(visual.media, visual.dlType)
+          const audioBuf = fs.readFileSync(existing.filePath)
+          clearPairing(key)
+          return await processPhotoAudioSoundSticker(ctx, photoBuf, audioBuf)
+        } catch (e) {
+          clearPairing(key)
+          return reply(`❌ Gagal memproses foto + audio: ${e.message}`)
+        }
       }
 
-      // Belum ada pending → simpan audio sebagai pending
+      // Belum ada pending audio → simpan foto sebagai pending
       try {
-        // Kalau sudah ada pending audio, hapus dulu
-        if (existing && existing.type === "audio") clearPairing(key)
+        const photoBuf = await downloadMedia(visual.media, visual.dlType)
+        const id = crypto.randomBytes(6).toString("hex")
+        const photoPath = tmpFile(`sa_pend_img_${id}.bin`)
+        fs.writeFileSync(photoPath, photoBuf)
 
-        const dlType = audio.type === "document" ? "document" : "audio"
-        const buffer = await downloadMedia(audio.media, dlType)
+        setPendingPairing(key, { type: "photo", filePath: photoPath })
+        return reply(
+          "🖼️ Foto diterima! Sekarang kirim audio dengan caption .sa untuk membuat Sound Sticker.\n\n" +
+          `⏰ Batas waktu: 5 menit | Batalkan: *${prefix}sacancel*`
+        )
+      } catch (e) {
+        return reply(`❌ Gagal mengunduh foto: ${e.message}`)
+      }
+    }
 
-        // Validasi durasi
-        const tmpFile = tmpPath(`sa_aprobe_${id}`)
-        fs.writeFileSync(tmpFile, buffer)
-        const dur = probeDuration(tmpFile)
-        safeUnlink(tmpFile)
-        if (dur > MAX_AUDIO_DURATION_S) {
-          return reply(`❌ Audio terlalu panjang (${Math.round(dur)}s). Maksimal ${MAX_AUDIO_DURATION_S} detik.`)
+    // 4. AUDIO
+    if (audio) {
+      // Jika sudah ada pending foto milik user di chat ini → langsung gabungkan
+      if (existing && existing.type === "photo") {
+        existing.locked = true
+        clearTimeout(existing.timer)
+        try {
+          const audioBuf = await downloadMedia(audio.media, audio.dlType)
+          const photoBuf = fs.readFileSync(existing.filePath)
+          clearPairing(key)
+          return await processPhotoAudioSoundSticker(ctx, photoBuf, audioBuf)
+        } catch (e) {
+          clearPairing(key)
+          return reply(`❌ Gagal memproses audio: ${e.message}`)
+        }
+      }
+
+      // Belum ada pending foto → validasi audio & simpan sebagai pending (untuk mendukung alur reply foto setelah kirim audio)
+      try {
+        const audioBuf = await downloadMedia(audio.media, audio.dlType)
+        const id = crypto.randomBytes(6).toString("hex")
+        const probePath = tmpFile(`sa_pend_aud_${id}.bin`)
+        fs.writeFileSync(probePath, audioBuf)
+
+        const info = probeMedia(probePath)
+        if (!info.valid || !info.hasAudio) {
+          safeUnlink(probePath)
+          return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")
+        }
+        if (info.duration > MAX_AUDIO_DURATION + 0.05) {
+          safeUnlink(probePath)
+          return reply(`❌ Durasi audio maksimal ${MAX_AUDIO_DURATION} detik untuk Sound Sticker (${Math.round(info.duration)}s).`)
         }
 
-        const filePath = tmpPath(`sa_audio_${id}`)
-        fs.writeFileSync(filePath, buffer)
-
-        const timer = setTimeout(() => {
-          clearPairing(key)
-        }, PAIRING_TIMEOUT_MS)
-        timer.unref?.()
-
-        pendingPairings.set(key, {
-          type: "audio",
-          buffer,
-          filePath,
-          timer,
-          locked: false,
-          createdAt: Date.now()
-        })
-
-        return reply(`🎵 Audio diterima! Sekarang kirim gambar atau video dengan perintah *${prefix}sa* untuk memasangkannya.\n\n⏰ Batas waktu: 5 menit\n❌ Batalkan: *${prefix}sacancel*`)
-
+        setPendingPairing(key, { type: "audio", filePath: probePath })
+        return reply(
+          "🎵 Audio diterima, tetapi belum ada foto yang menunggu. Kirim foto terlebih dahulu dengan caption .sa.\n\n" +
+          `⏰ Batas waktu: 5 menit | Batalkan: *${prefix}sacancel*`
+        )
       } catch (e) {
-        console.error("[SA] Error menyimpan audio:", e.message)
         return reply(`❌ Gagal mengunduh audio: ${e.message}`)
       }
     }
-  }
-}
 
-// ── PAIRING PROCESSOR ──
-
-async function processPairing(ctx, key, pending, newMedia, newType) {
-  const { ryzu, msg, from, sender, reply, prefix } = ctx
-  const id = crypto.randomBytes(6).toString("hex")
-
-  // Lock pairing supaya tidak diproses dua kali
-  pending.locked = true
-
-  let visualBuffer, audioBuffer
-  let tmpFiles = []
-
-  try {
-    // Unduh media baru
-    if (newType === "visual") {
-      // Pending = audio, baru = visual
-      audioBuffer = pending.buffer || fs.readFileSync(pending.filePath)
-
-      const dlType = newMedia.type
-      visualBuffer = await downloadMedia(newMedia.media, dlType)
-
-      // Validasi video
-      if (newMedia.type === "video") {
-        const tmpFile = tmpPath(`sa_vpair_${id}.mp4`)
-        fs.writeFileSync(tmpFile, visualBuffer)
-        tmpFiles.push(tmpFile)
-        const dur = probeDuration(tmpFile)
-        if (dur > MAX_VIDEO_DURATION_S) {
-          clearPairing(key)
-          return reply(`❌ Video terlalu panjang (${Math.round(dur)}s). Maksimal ${MAX_VIDEO_DURATION_S} detik.`)
-        }
-      }
-    } else {
-      // Pending = visual, baru = audio
-      visualBuffer = pending.buffer || fs.readFileSync(pending.filePath)
-
-      // Cek apakah user mengirim teks "audio" untuk menggunakan audio bawaan video
-      // (Ini sudah ditangani di atas, di sini hanya pairing normal)
-
-      const dlType = newMedia.type === "document" ? "document" : "audio"
-      audioBuffer = await downloadMedia(newMedia.media, dlType)
-
-      // Validasi durasi audio
-      const tmpAudioProbe = tmpPath(`sa_apair_probe_${id}`)
-      fs.writeFileSync(tmpAudioProbe, audioBuffer)
-      tmpFiles.push(tmpAudioProbe)
-      const dur = probeDuration(tmpAudioProbe)
-      if (dur > MAX_AUDIO_DURATION_S) {
-        clearPairing(key)
-        return reply(`❌ Audio terlalu panjang (${Math.round(dur)}s). Maksimal ${MAX_AUDIO_DURATION_S} detik.`)
-      }
+    // 5. Tidak ada media (langsung maupun quoted)
+    if (existing) {
+      const need = existing.type === "photo" ? "audio" : "foto"
+      const have = existing.type === "photo" ? "foto" : "audio"
+      return reply(
+        `⏳ Kamu sudah mengirim *${have}*.\n` +
+        `Sekarang kirim atau reply *${need}* dengan *${prefix}sa* untuk membuat Sound Sticker.\n\n` +
+        `❌ Batalkan: *${prefix}sacancel*`
+      )
     }
 
-    reply("⏳ Memproses audio sticker...")
-
-    await acquireFfmpeg()
-
-    try {
-      // === 1. Buat sticker dari visual ===
-      const isVideo = (newType === "visual" && newMedia.type === "video") ||
-                      (newType === "audio" && pending.mediaType === "video")
-      const sticker = await makeSticker(visualBuffer, isVideo)
-
-      // === 2. Konversi audio ke format OGG Opus (kompatibel WA audio) ===
-      const rawAudioPath = tmpPath(`sa_raw_audio_${id}`)
-      const opusAudioPath = tmpPath(`sa_opus_${id}.ogg`)
-      fs.writeFileSync(rawAudioPath, audioBuffer)
-      tmpFiles.push(rawAudioPath, opusAudioPath)
-
-      convertAudioToOpus(rawAudioPath, opusAudioPath)
-
-      const opusBuffer = fs.readFileSync(opusAudioPath)
-
-      // === 3. Kirim sticker ===
-      const stickerMsg = await ryzu.sendMessage(from, { sticker }, { quoted: msg })
-
-      // === 4. Kirim audio (quote sticker agar terkait) ===
-      await ryzu.sendMessage(from, {
-        audio: opusBuffer,
-        mimetype: "audio/ogg; codecs=opus",
-        ptt: false
-      }, { quoted: stickerMsg })
-
-      // Sukses!
-      await ryzu.sendMessage(from, {
-        text: "✅ Audio sticker berhasil dibuat! 🎵🖼️"
-      }, { quoted: msg })
-
-    } finally {
-      releaseFfmpeg()
-    }
-
-    // Bersihkan pairing
-    clearPairing(key)
-
-  } catch (e) {
-    console.error("[SA] Error processing pairing:", e.message)
-    clearPairing(key)
-    reply(`❌ Gagal membuat audio sticker: ${e.message}`)
-  } finally {
-    // Bersihkan semua file sementara
-    tmpFiles.forEach(safeUnlink)
-  }
-}
-
-// ── SPECIAL HANDLER: Video dengan audio bawaan ──
-// Ini ditangani ketika user reply `.sa audio` pada pending video
-// Tapi karena command system hanya menangkap `.sa` dengan media,
-// kita perlu cek khusus di execute()
-
-// Override execute untuk menangani `.sa audio` tanpa media
-const originalExecute = module.exports.execute
-module.exports.execute = async function(ctx) {
-  const { msg, sender, from, reply, command, q, prefix } = ctx
-
-  if (command === "sa" && q && q.toLowerCase().trim() === "audio") {
-    // User mengirim ".sa audio" → gunakan audio bawaan video yang sudah pending
-    const key = pairingKey(sender, from)
-    const pending = pendingPairings.get(key)
-
-    if (!pending || pending.type !== "visual" || pending.mediaType !== "video") {
-      return reply("❌ Tidak ada pending video yang memiliki audio bawaan.")
-    }
-
-    if (!pending.hasAudio) {
-      return reply("❌ Video yang kamu kirim tidak memiliki audio.")
-    }
-
-    if (pending.locked) {
-      return reply("⏳ Pairing masih diproses. Tunggu sebentar...")
-    }
-
-    pending.locked = true
-    const id = crypto.randomBytes(6).toString("hex")
-    let tmpFiles = []
-
-    try {
-      reply("⏳ Mengekstrak audio dari video dan memproses sticker...")
-
-      await acquireFfmpeg()
-      try {
-        const visualBuffer = pending.buffer || fs.readFileSync(pending.filePath)
-
-        // Ekstrak audio dari video
-        const videoPath = tmpPath(`sa_video_extract_${id}.mp4`)
-        const extractedAudioPath = tmpPath(`sa_extracted_${id}.ogg`)
-        fs.writeFileSync(videoPath, visualBuffer)
-        tmpFiles.push(videoPath, extractedAudioPath)
-
-        extractAudioFromVideo(videoPath, extractedAudioPath)
-        const audioBuffer = fs.readFileSync(extractedAudioPath)
-
-        // Buat sticker dari video
-        const sticker = await makeSticker(visualBuffer, true)
-
-        // Kirim sticker
-        const stickerMsg = await ctx.ryzu.sendMessage(from, { sticker }, { quoted: msg })
-
-        // Kirim audio
-        await ctx.ryzu.sendMessage(from, {
-          audio: audioBuffer,
-          mimetype: "audio/ogg; codecs=opus",
-          ptt: false
-        }, { quoted: stickerMsg })
-
-        await ctx.ryzu.sendMessage(from, {
-          text: "✅ Audio sticker berhasil dibuat dari video! 🎵🎬"
-        }, { quoted: msg })
-
-      } finally {
-        releaseFfmpeg()
-      }
-
-      clearPairing(key)
-
-    } catch (e) {
-      console.error("[SA] Error extracting video audio:", e.message)
-      clearPairing(key)
-      reply(`❌ Gagal mengekstrak audio dari video: ${e.message}`)
-    } finally {
-      tmpFiles.forEach(safeUnlink)
-    }
-    return
-  }
-
-  // Kalau bukan ".sa audio", jalankan handler asli
-  return originalExecute(ctx)
+    return reply(
+      `🎵 *Sound Sticker (${prefix}sa)*\n\n` +
+      `Buat satu pesan stiker WhatsApp bersuara (ketuk stiker untuk memutar suara):\n` +
+      `• Kirim atau reply *video* (≤5 detik, wajib bersuara) dengan *${prefix}sa*\n` +
+      `• Kirim atau reply *foto* dengan *${prefix}sa*, lalu kirim/reply *audio* (≤10 detik)\n\n` +
+      `❌ Batalkan pairing: *${prefix}sacancel*`
+    )
+  },
 }

@@ -321,19 +321,18 @@ module.exports = async function ryzuHandler(ryzu, m) {
       ownerNumbers.some(o => resolvedNum.endsWith(o)) ||      // Suffix match (62xxx vs 0xxx)
       ownerNumbers.some(o => o.endsWith(resolvedNum))         // Reverse suffix
 
+    const _baseMsg = msg.message?.ephemeralMessage?.message || msg.message
     let rawText = (
-      msg.message?.conversation ||
-      msg.message?.extendedTextMessage?.text ||
-      msg.message?.imageMessage?.caption ||
-      msg.message?.videoMessage?.caption ||
-      msg.message?.audioMessage?.caption ||
-      msg.message?.documentMessage?.caption ||
-      msg.message?.documentWithCaptionMessage?.message?.documentMessage?.caption ||
-      msg.message?.buttonsResponseMessage?.selectedDisplayText ||
-      msg.message?.listResponseMessage?.singleSelectReply?.selectedRowId ||
-      msg.message?.listResponseMessage?.title ||
-      msg.message?.ephemeralMessage?.message?.conversation ||
-      msg.message?.ephemeralMessage?.message?.extendedTextMessage?.text ||
+      _baseMsg?.conversation ||
+      _baseMsg?.extendedTextMessage?.text ||
+      _baseMsg?.imageMessage?.caption ||
+      _baseMsg?.videoMessage?.caption ||
+      _baseMsg?.audioMessage?.caption ||
+      _baseMsg?.documentMessage?.caption ||
+      _baseMsg?.documentWithCaptionMessage?.message?.documentMessage?.caption ||
+      _baseMsg?.buttonsResponseMessage?.selectedDisplayText ||
+      _baseMsg?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+      _baseMsg?.listResponseMessage?.title ||
       ""
     ).trim()
 
@@ -479,10 +478,25 @@ module.exports = async function ryzuHandler(ryzu, m) {
     const chessHandled = await chessHandler({ from, sender: senderId, text, reply })
     if (chessHandled) return
 
-    const mentionUser = msg.message.extendedTextMessage?.contextInfo?.mentionedJid || []
-    const quoted = msg.message.extendedTextMessage?.contextInfo?.quotedMessage
+    const mentionUser = _baseMsg?.extendedTextMessage?.contextInfo?.mentionedJid || []
+
+    // Baca contextInfo dari berbagai jenis pesan (teks reply, caption image/video/audio/document)
+    const _ctxInfo =
+      _baseMsg?.extendedTextMessage?.contextInfo ||
+      _baseMsg?.imageMessage?.contextInfo ||
+      _baseMsg?.videoMessage?.contextInfo ||
+      _baseMsg?.audioMessage?.contextInfo ||
+      _baseMsg?.documentMessage?.contextInfo ||
+      _baseMsg?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo ||
+      null
+
+    const quoted = _ctxInfo?.quotedMessage
     const quotedMsg = quoted
-      ? quoted.viewOnceMessageV2?.message || quoted.viewOnceMessage?.message || quoted
+      ? quoted.ephemeralMessage?.message ||
+        quoted.viewOnceMessageV2Extension?.message ||
+        quoted.viewOnceMessageV2?.message ||
+        quoted.viewOnceMessage?.message ||
+        quoted
       : null
 
     // === SHIMI ===
@@ -789,14 +803,13 @@ module.exports = async function ryzuHandler(ryzu, m) {
         funcs.saveRPG(senderId).catch(() => {})
       }
 
-      const rawQuotedUser = msg.message.extendedTextMessage?.contextInfo?.participant ||
-        msg.message.extendedTextMessage?.contextInfo?.remoteJid || null
+      const rawQuotedUser = _ctxInfo?.participant || _ctxInfo?.remoteJid || null
       const quotedUser = rawQuotedUser ? decodeJid(rawQuotedUser) : null
 
       const ctx = {
         ryzu, m, msg, from, sender: senderId, pushname, body, args, q, prefix,
         command: commandName, isGroup, isCreator, isAdmin, isBotAdmin, participants,
-        groupMetadata, mentionUser, quoted: quotedMsg, quotedUser, reply, funcs,
+        groupMetadata, mentionUser, quoted: quotedMsg, quotedMsgCtx: _ctxInfo, quotedUser, reply, funcs,
         axios, exec, user, isPremium
       }
 
