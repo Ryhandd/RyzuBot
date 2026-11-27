@@ -149,15 +149,13 @@ function parseWire(buf) {
   return out
 }
 
-// Mock downloadContentFromMessage at messages-media module BEFORE loading audiosticker
-const messagesMedia = require("@whiskeysockets/baileys/lib/Utils/messages-media")
-const origDownload = messagesMedia.downloadContentFromMessage
-messagesMedia.downloadContentFromMessage = async function mockDownload(media, type) {
+// Mock media downloader helper (used after loading audiosticker via _internals.setDownloadFn)
+async function mockDownload(media, type) {
   if (media?._mockBuf) {
     const buf = media._mockBuf
     return (async function* () { yield buf })()
   }
-  return origDownload.call(this, media, type)
+  throw new Error("Unexpected real download in unit test")
 }
 
 async function run() {
@@ -167,6 +165,7 @@ async function run() {
   // 1. Module Loading
   console.log("📦 1. Module Loading & Integration")
   const sa = require("../database/commands/audiosticker.js")
+  sa._internals.setDownloadFn(mockDownload)
   const ss = require("../lib/soundSticker.js")
   check(sa.name === "sa", "audiosticker.name === 'sa'")
   check(Array.isArray(sa.alias) && sa.alias.includes("sacancel"), "alias includes 'sacancel'")

@@ -16,6 +16,7 @@ const path = require("path")
 const crypto = require("crypto")
 const { spawnSync } = require("child_process")
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys")
+let downloadContentFn = downloadContentFromMessage
 const { sendSoundSticker, MAX_SOUND_STICKER_AUDIO_BYTES } = require("../../lib/soundSticker")
 const { buildExifBuffer } = require("../../lib/exif")
 const { getStickerPack, getStickerAuthor } = require("../../lib/phone")
@@ -111,7 +112,7 @@ async function downloadMedia(mediaMsg, type) {
   if (!mediaMsg || (!mediaMsg.url && !mediaMsg.directPath)) {
     throw new Error("Media tidak tersedia atau sudah kedaluwarsa.")
   }
-  const stream = await downloadContentFromMessage(mediaMsg, type)
+  const stream = await downloadContentFn(mediaMsg, type)
   const chunks = []
   let size = 0
   for await (const chunk of stream) {
@@ -427,6 +428,7 @@ module.exports = {
 
   // Diekspor untuk automated testing
   _internals: {
+    setDownloadFn(fn) { downloadContentFn = fn || downloadContentFromMessage },
     pendingPairings,
     pairKey,
     clearPairing,
