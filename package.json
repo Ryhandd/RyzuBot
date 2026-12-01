@@ -5,7 +5,13 @@
     "main": "index.js",
     "scripts": {
         "start": "node index.js",
-        "reset": "node reset_sesi.js"
+        "reset": "node reset_sesi.js",
+        "test": "node test/smoke_commands.js && node test/test_downloaders.js",
+        "test:smoke": "node test/smoke_commands.js",
+        "test:dl": "node test/test_downloaders.js",
+        "test:sa": "node test/test_audiosticker.js",
+        "test:ytdlp": "node test/test_ytdlp.js",
+        "test:live": "node test/live_check.js"
     },
     "dependencies": {
         "@whiskeysockets/baileys": "^6.7.16",

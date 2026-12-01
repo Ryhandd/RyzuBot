@@ -1,4 +1,5 @@
 const axios = require("axios")
+const { ytdlpDownload } = require("../../lib/downloader")
 
 module.exports = {
   name: "facebook",
@@ -48,6 +49,16 @@ module.exports = {
         }
       } catch (e) {
         console.error("FB direct failed:", e.message)
+      }
+    }
+
+    // 3️⃣ Cadangan terakhir: yt-dlp langsung (tanpa API pihak ketiga)
+    if (!dlUrl) {
+      try {
+        const r = await ytdlpDownload(q.trim().split(/\s+/)[0], { audio: false, timeoutMs: 120000 })
+        return ryzu.sendMessage(from, { video: r.buffer, mimetype: "video/mp4", caption: `✅ *Facebook Downloader*` }, { quoted: msg })
+      } catch (e) {
+        console.error("FB yt-dlp failed:", e.message)
       }
     }
 

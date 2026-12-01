@@ -137,6 +137,28 @@ Endpoint yang tersedia:
 
 ---
 
+## 🧪 Tes Sebelum Deploy
+
+| Perintah | Isi |
+|---|---|
+| `npm test` | Smoke test **semua command + alias** (offline) dan test downloader `.tt` / `.play` / `.ytmp3` / `.ytmp4` / `.spotify` dengan API palsu |
+| `npm run test:live` | Cek **live** semua API pihak ketiga dari server/PC bot (butuh internet). Kelihatan provider mana yang hidup/mati |
+| `npm run test:ytdlp` | Cek yt-dlp terpasang & bisa download + konversi MP3 |
+| `npm run test:sa` | Test lengkap Sound Sticker (`.sa`) |
+
+### Downloader & yt-dlp
+`.tt`, `.ytmp3`/`.ytmp4`/`.play`, `.spotify`, `.ig`, `.fb` mencoba beberapa provider berurutan
+(tikwm, siputzx, savefrom, onepunya/betabotz bila key diisi) dengan **yt-dlp** sebagai cadangan paling andal.
+Binary yt-dlp resmi diunduh otomatis ke `./bin` saat pertama dipakai. Env opsional:
+
+```env
+YTDLP_PATH=          # pakai binary yt-dlp sendiri
+YTDLP_COOKIES=       # path cookies.txt jika YouTube minta "Sign in to confirm you're not a bot"
+YTDLP_AUTO_DOWNLOAD= # isi 0 untuk mematikan unduh otomatis
+```
+
+---
+
 ## 💾 Manajemen Sesi (Cloud Sync)
 
 RyzuBot dilengkapi dengan sinkronisasi sesi berbasis cloud yang sangat andal:

@@ -3,6 +3,9 @@ require("dotenv").config()
 const fs = require("fs")
 const path = require("path")
 const axios = require("axios")
+// Timeout default untuk semua request HTTP command (dulu tanpa timeout → command bisa
+// menggantung selamanya kalau API pihak ketiga tidak merespons)
+axios.defaults.timeout = axios.defaults.timeout || 60000
 const { exec } = require("child_process")
 const similarity = require("similarity")
 const chalk = require("chalk")
