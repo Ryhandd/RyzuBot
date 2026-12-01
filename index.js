@@ -41,6 +41,9 @@ const SESI_DIR = "./RyzuSesi"
 const WA_FALLBACK_VERSION = [2, 3000, 1056715197]
 // Jumlah 405 berturut-turut; direset saat koneksi berhasil terbuka.
 let consecutive405 = 0
+// 440 (sesi diambil instance lain): backoff panjang, lihat connection.update.
+let consecutive440 = 0
+let lastOpenAt = 0
 // Metode login & nomor pairing bertahan lintas reconnect.
 let loginMethod = ""
 let pairingNumber = null
@@ -613,6 +616,7 @@ async function connectToWhatsApp() {
       askedNumber = true
       botConnected = true
       consecutive405 = 0
+      lastOpenAt = Date.now()
       if (reconnectCount > 0) console.log(chalk.gray(`[HEALTH] reconnected (#${reconnectCount})`))
       // Simpan nomor yang benar-benar tersambung, dipakai untuk watermark stiker.
       global.BOT_JID_NUMBER = ryzu.user?.id?.split(":")[0] || null
@@ -654,6 +658,20 @@ async function connectToWhatsApp() {
             "update Baileys, atau set RESET_SESSION=true untuk pairing ulang manual."
           ))
         }
+        setTimeout(() => connectToWhatsApp(), wait)
+      } else if (statusCode === DisconnectReason.connectionReplaced || statusCode === 440) {
+        // 440 = sesi yang sama dibuka di tempat lain (instance bot kedua, atau
+        // `node index.js` manual saat service systemd juga jalan). Reconnect
+        // cepat hanya membuat dua instance saling tendang tanpa henti.
+        // Counter hanya direset kalau koneksi sempat stabil > 2 menit.
+        consecutive440 = Date.now() - lastOpenAt < 2 * 60 * 1000 ? consecutive440 + 1 : 1
+        const wait = Math.min(30000 * 2 ** (consecutive440 - 1), 10 * 60 * 1000)
+        console.log(chalk.red(
+          `⛔ Sesi WhatsApp ini dipakai instance lain (440) #${consecutive440}. ` +
+          `Coba lagi dalam ${Math.round(wait / 1000)} detik.\n` +
+          "   Pastikan hanya SATU bot yang jalan: cek 'sudo systemctl status ryzubot', " +
+          "'pgrep -af index.js', 'pm2 ls', dan bot di PC/hosting lain."
+        ))
         setTimeout(() => connectToWhatsApp(), wait)
       } else if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
         console.log(chalk.yellow("🔄 Memulihkan koneksi WhatsApp (Code 515)..."))
