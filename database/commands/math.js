@@ -12,7 +12,7 @@ module.exports = {
             return reply("Masih ada Math lain yang berjalan! Jawab dulu atau ketik *nyerah*.");
         }
 
-        if (!args) {
+        if (!args[0]) {
             return reply(
 `🧮 *MATH GAME*
 ━━━━━━━━━━━━━━
@@ -32,7 +32,7 @@ Pilih mode untuk memulai:
             );
         }
 
-        const mode = args.toLowerCase();
+        const mode = args[0].toLowerCase();
 
         const modes = {
             noob:   { exp: 500,  money: 5000 },

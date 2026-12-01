@@ -1,6 +1,6 @@
 const buff = require('../../lib/equipmentBuff');
 const dura = require('../../lib/durability');
-const { safeNum, addExp } = require('../../lib/rpgUtils');
+const { safeNum, addExp, tierOf } = require('../../lib/rpgUtils');
 
 module.exports = {
     name: "hunt",
@@ -20,13 +20,12 @@ module.exports = {
 
         user.lastHunt = safeNum(user.lastHunt);
 
-        user.sword = 1;
+        // Jangan menimpa sword milik user (dulu di-set paksa ke 1 sehingga
+        // sword hasil craft/upgrade selalu turun jadi STONE). Tanpa sword,
+        // user tetap bisa berburu dengan tangan kosong tanpa bonus drop.
+        user.sword = tierOf(user.sword);
         user.durability = user.durability || {};
-        user.durability.sword = 100;
-
-        // ===== REQUIREMENTS =====
-        if (!user.sword)
-            return reply("❌ Kamu butuh *Sword* untuk berburu.");
+        user.durability.sword = safeNum(user.durability.sword);
 
         if (user.health < 25)
             return reply(`⚠️ HP kamu terlalu rendah (${user.health}). Heal dulu.`);
@@ -63,7 +62,7 @@ module.exports = {
 
         // ===== DROP BONUS =====
         let dropBonus = 1;
-        dropBonus *= safeNum(buff.swordDropBonus(user.sword), 1);
+        dropBonus *= safeNum(buff.swordDropBonus(user.sword, user.durability.sword), 1);
         if (user.pet_wolf) dropBonus += 0.10;
         if (user.hunter_charm) dropBonus += 0.15;
 

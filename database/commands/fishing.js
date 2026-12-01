@@ -1,6 +1,6 @@
 const buff = require('../../lib/equipmentBuff');
 const dura = require('../../lib/durability');
-const { safeNum, addExp } = require('../../lib/rpgUtils');
+const { safeNum, addExp, tierOf } = require('../../lib/rpgUtils');
 
 module.exports = {
     name: "fishing",
@@ -21,13 +21,14 @@ module.exports = {
 
         user.lastFishing = safeNum(user.lastFishing);
 
-        user.rod = 1;
+        // Jangan menimpa rod milik user (dulu di-set paksa ke 1 sehingga
+        // rod hasil craft/upgrade selalu turun jadi STONE). Tanpa rod tetap
+        // bisa mancing, hanya tanpa bonus hasil.
+        user.rod = tierOf(user.rod);
         user.durability = user.durability || {};
-        user.durability.rod = 100;
+        user.durability.rod = safeNum(user.durability.rod);
 
         // ===== REQUIREMENTS =====
-        if (!user.rod)
-            return reply("❌ Kamu tidak punya rod. Create dulu di .craft");
 
         if (user.umpan < 1)
             return reply("❌ Umpan habis. Beli dulu di .shop");
@@ -73,7 +74,7 @@ module.exports = {
             paus = 1;
 
         // ===== BUFF =====
-        const rodBonus = safeNum(buff.rodFishingBonus(user.rod), 1);
+        const rodBonus = safeNum(buff.rodFishingBonus(user.rod, user.durability.rod), 1);
 
         ikanBiasa = Math.floor(ikanBiasa * rodBonus);
         lele = Math.floor(lele * rodBonus);

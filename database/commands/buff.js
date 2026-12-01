@@ -1,29 +1,33 @@
 const buff = require('../../lib/equipmentBuff');
+const { tierOf } = require('../../lib/rpgUtils');
 
 module.exports = {
     name: "buff",
     alias: ["buffs", "effect"],
     execute: async ({ sender, reply }) => {
         const u = global.rpg[sender];
+        const d = u.durability || {};
+        const sword = tierOf(u.sword), armor = tierOf(u.armor), rod = tierOf(u.rod);
         let txt = `✨ *ACTIVE BUFFS*\n\n`;
         let active = false;
 
         // ===== EQUIPMENT =====
-        if (u.sword > 0) {
-            const v = ((buff.swordDropBonus(u.sword) - 1) * 100).toFixed(0);
-            txt += `⚔️ Sword Tier ${u.sword}: +${v}% Hunt Drop\n`;
+        // Tier tersimpan sebagai string ("iron" dst.) — dulu dicek "> 0" sehingga tidak pernah tampil
+        if (sword && d.sword > 0) {
+            const v = ((buff.swordDropBonus(sword, d.sword) - 1) * 100).toFixed(0);
+            txt += `⚔️ Sword ${sword.toUpperCase()}: +${v}% Hunt Drop\n`;
             active = true;
         }
 
-        if (u.armor > 0) {
-            const v = (buff.armorReduce(u.armor) * 100).toFixed(0);
-            txt += `🛡️ Armor Tier ${u.armor}: -${v}% Damage\n`;
+        if (armor && d.armor > 0) {
+            const v = (buff.armorReduce(armor, d.armor) * 100).toFixed(0);
+            txt += `🛡️ Armor ${armor.toUpperCase()}: -${v}% Damage\n`;
             active = true;
         }
 
-        if (u.rod > 0) {
-            const v = ((buff.rodFishingBonus(u.rod) - 1) * 100).toFixed(0);
-            txt += `🎣 Rod Tier ${u.rod}: +${v}% Fishing\n`;
+        if (rod && d.rod > 0) {
+            const v = ((buff.rodFishingBonus(rod, d.rod) - 1) * 100).toFixed(0);
+            txt += `🎣 Rod ${rod.toUpperCase()}: +${v}% Fishing\n`;
             active = true;
         }
 
