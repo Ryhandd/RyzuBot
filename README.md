@@ -48,7 +48,7 @@ Saat pertama jalan:
 
 Setelah tersambung, kirim `.menu` ke nomor bot.
 
-`.menu` mengirim pesan singkat dengan foto profil bot (thumbnail, tidak perlu di-download) dan tiga tombol: **Help** (panduan), **Kontak Owner** (kartu kontak owner), dan **Lihat Semua Menu** (daftar kategori dari bawah layar: pilih satu, kirim, isi menunya muncul). Pilih *Games* → muncul daftar game untuk langsung dimainkan. Cadangan: balas pesan menu dengan angka, atau ketik `.menu games`, `.menu 3`, dst. Tombol ini tidak resmi didukung WhatsApp untuk akun biasa; kalau suatu saat tidak muncul, set env `MENU_STYLE=text`. Foto diambil dari foto profil bot; kalau gagal pakai env `MENU_IMAGE` (URL). Nama & nomor kartu kontak owner bisa diatur lewat `OWNER_NAME` dan `OWNER_CONTACT`.
+`.menu` mengirim pesan singkat dengan foto profil bot (thumbnail, tidak perlu di-download) dan tiga tombol: **Help** (panduan), **Kontak Owner** (kartu kontak owner), dan **Lihat Semua Menu** (daftar kategori dari bawah layar: pilih satu, kirim, isi menunya muncul). Setelah memilih kategori, bot mengirim pesan singkat dengan tombol **Pilih Menu** berisi perintah di kategori itu: perintah tanpa isian langsung dijalankan, yang butuh isian (mis. `.play <judul>`) menampilkan cara pakainya. Daftar teks lengkap tetap ada lewat `.menu all`. Cadangan: balas pesan menu dengan angka, atau ketik `.menu games`, `.menu 3`, dst. Tombol ini tidak resmi didukung WhatsApp untuk akun biasa; kalau suatu saat tidak muncul, set env `MENU_STYLE=text`. Foto diambil dari foto profil bot; kalau gagal pakai env `MENU_IMAGE` (URL). Nama & nomor kartu kontak owner bisa diatur lewat `OWNER_NAME` dan `OWNER_CONTACT`.
 
 Kalau `LOGIN_METHOD` kosong dan terminal interaktif, bot menanyakan mau pakai
 QR atau pairing.
