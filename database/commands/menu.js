@@ -487,7 +487,11 @@ Waktu   : ${now.format('DD/MM/YYYY HH:mm')} WIB`
             }])
           ]
         }, { quoted: msg })
-        picker.register(sent?.key?.id, { options: options.filter((o) => !o.cmd.endsWith(' all')) })
+        picker.register(sent?.key?.id, {
+          options: options.filter((o) => !o.cmd.endsWith(' all')),
+          labels: { help: `${prefix}help`, 'kontak owner': `${prefix}owner` },
+          chat: from
+        })
         return
       } catch (e) {
         console.error('[MENU] Tombol gagal, pakai kartu teks:', e.message)
