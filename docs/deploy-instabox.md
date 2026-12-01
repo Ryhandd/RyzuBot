@@ -157,6 +157,7 @@ Kalau `git pull` menolak karena ada perubahan lokal:
 ```bash
 git status            # lihat file apa yang berubah
 git stash && git pull # simpan perubahan lokal, lalu tarik update
+git stash pop         # kembalikan perubahan lokal; selesaikan konflik dulu kalau ada
 npm install --omit=dev --no-audit --no-fund
 sudo systemctl restart ryzubot
 ```
@@ -188,7 +189,9 @@ sudo journalctl -u ryzubot -f # tunggu KODE PAIRING ANDA
 ```
 
 Cara lain (sekali pakai): buat file kosong `touch RESET_SESSION` di folder bot
-lalu restart service. File itu dihapus otomatis setelah dipakai.
+lalu restart service. File itu dihapus setelah dipakai, walaupun penghapusan
+sesi di MongoDB gagal. Cek log ada baris `Sesi MongoDB dihapus`; kalau tidak
+ada atau MongoDB sedang tidak terhubung, pakai prosedur `npm run reset` di atas.
 
 > Hindari `RESET_SESSION=true` di `.env` untuk service. Nilai `.env` hanya
 > dibaca saat proses start, jadi selama proses itu hidup bot bisa menghapus
