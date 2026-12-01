@@ -107,7 +107,7 @@ function makeSocket(sent) {
     groupMetadata: async () => ({ id: GROUP, subject: "Grup Tes", participants, owner: OWNER }),
     profilePictureUrl: async () => { throw netError() },
     onWhatsApp: async (...n) => n.flat().map((x) => ({ jid: String(x).replace(/\D/g, "") + "@s.whatsapp.net", exists: true })),
-    relayMessage: async () => "RELAY",
+    relayMessage: async (jid, message, opts) => { sent.push({ jid, content: message, opts, relay: true }); return "RELAY" },
     groupParticipantsUpdate: async () => [],
     groupSettingUpdate: async () => {},
     sendPresenceUpdate: async () => {},

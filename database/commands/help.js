@@ -2,56 +2,34 @@ module.exports = {
   name: "help",
   alias: ["start", "panduan"],
   execute: async ({ reply, prefix, pushname }) => {
+    const p = prefix
+    const name = pushname || "kamu"
 
-    const name = pushname || "User"
+    const teks = `*PANDUAN RYZUBOT*
+Halo, ${name}. RyzuBot bisa dipakai di chat pribadi maupun grup. Semua perintah diawali tanda titik, contoh ${p}menu.
 
-    const teks = `📖 *PANDUAN RYZUBOT*
+*Mulai dari sini*
+1. Ketik ${p}menu, lalu ketuk *Lihat Semua Menu* untuk memilih kategori.
+2. Fitur umum seperti AI, downloader, sticker, dan game langsung bisa dipakai tanpa daftar.
+3. Mau main RPG? Daftar dulu dengan ${p}register <nama>, cek profil di ${p}me, lalu klaim ${p}daily.
 
-👋 Halo *${name}*!
-Selamat datang di RyzuBot (Bisa di Private Chat & Grup Chat)
+*Yang paling sering dipakai*
+• ${p}play <judul lagu> — download lagu dari YouTube
+• ${p}tt <link> — download video TikTok tanpa watermark
+• ${p}s — kirim atau balas gambar/video untuk dijadikan sticker
+• ${p}ai <pertanyaan> — tanya apa saja ke AI
+• ${p}tebakgambar — main tebak gambar bareng grup
 
-━━━━━━━━━━━━━━━━━━━━━━
+*Cara pakai perintah*
+• Teks dalam <...> diganti sendiri, contoh ${p}cuaca Jakarta.
+• Perintah untuk orang lain: tag orangnya (@nama) atau balas pesannya.
+• Perintah untuk gambar/video: kirim dengan caption perintahnya, atau balas medianya.
 
-🚀 *CARA MULAI*
-┌ 1. Semua fitur umum (AI, Downloader, Game, Media) bisa dipakai langsung tanpa daftar!
-│
-├ 2. Daftar akun jika ingin main RPG & Ekonomi:
-│   ${prefix}register nama_kamu
-│
-└ 3. Cek profile RPG kamu & klaim daily:
-    ${prefix}me / ${prefix}daily
+*Catatan*
+• Saat ini semua user bebas limit dan fitur premium terbuka gratis. Cek di ${p}limit.
+• Tolong jangan spam perintah, bot punya jeda supaya nomornya tetap aman.
+• Ada kendala atau saran? Ketik ${p}owner untuk menghubungi owner.`
 
-━━━━━━━━━━━━━━━━━━━━━━
-
-⚔️ *MAIN RPG* *(Butuh .daftar)*
-┌ ${prefix}adventure  → cari resource
-├ ${prefix}mining     → tambang
-├ ${prefix}fishing    → mancing
-└ ${prefix}heal       → isi darah
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-🎮 *MAIN GAME & FITUR UMUM* *(Bisa Tanpa Daftar)*
-┌ ${prefix}play / ${prefix}ai / ${prefix}sticker
-├ ${prefix}tebakgambar / ${prefix}family100
-└ ${prefix}tictactoe / ${prefix}genshin
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-👑 *PREMIUM (FREE MODE)*
-┌ Semua user saat ini bebas limit!
-├ Semua fitur premium terbuka gratis
-└ Cek status: ${prefix}limit
-
-━━━━━━━━━━━━━━━━━━━━━━
-
-📂 *LIHAT SEMUA MENU*
-└ ${prefix}menu
-
-━━━━━━━━━━━━━━━━━━━━━━
-💡 Tips: Jangan spam command, bot bukan babu
-`
-
-    reply(teks)
+    return reply(teks)
   }
 }

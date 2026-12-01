@@ -247,7 +247,8 @@ async function init() {
   await readCommands()
 }
 
-init().catch((e) => logBoot.error("Inisialisasi handler gagal:", e))
+// Disimpan supaya tes bisa menunggu sampai data & command selesai dimuat
+const ready = init().then(() => true, (e) => { logBoot.error("Inisialisasi handler gagal:", e); return false })
 
 const shimiFastReply = {
   oy: "apa bestiee??🥰", oyy: "apa bestiee??🥰",
@@ -415,51 +416,15 @@ module.exports = async function ryzuHandler(ryzu, m) {
       }
     }
 
-    // ─── HANDLE POLL VOTE (untuk menu poll) ────────────────────────────────
-    if (msg.message?.pollUpdateMessage) {
-      try {
-        const crypto = require('crypto')
-        const { decryptPollVote } = require('@whiskeysockets/baileys')
+    // Vote polling tidak dipakai bot: abaikan
+    if (msg.message?.pollUpdateMessage) return
 
-        const pollUpdateMsg = msg.message.pollUpdateMessage
-        const pollCreationKey = pollUpdateMsg.pollCreationMessageKey
-        const pollId = pollCreationKey?.id
-
-        const pollData = global.pollMenus?.[pollId]
-
-        if (!pollData) {
-          // If not in pollMenus, do nothing or show expired message (but only if it's actually meant for poll menus)
-          // Since it might be some other poll, let's only reply if it was specifically a registered pollMenu that expired.
-          return
-        }
-
-
-        const decryptedVote = decryptPollVote(pollUpdateMsg.vote, {
-          pollEncKey: pollData.encKey,
-          voterJid: senderId,
-          pollCreatorJid: decodeJid(ryzu.user?.id),
-          pollMsgId: pollId
-        })
-        const votedHashes = decryptedVote.selectedOptions || []
-
-        // Bandingkan SHA256 dari nama opsi dengan hash yang diterima
-        for (const [optName, optSub] of Object.entries(pollData.options)) {
-          const optHash = crypto.createHash('sha256').update(optName, 'utf8').digest()
-          const matched = votedHashes.some(h => Buffer.from(h).equals(optHash))
-          if (matched) {
-            const menuModule = require('./database/commands/menu')
-            if (typeof menuModule.getSubMenuText === 'function') {
-              const text = menuModule.getSubMenuText(optSub, pollData.prefix || '.')
-              if (text) await ryzu.sendMessage(from, { text }, { quoted: msg })
-            }
-            return
-          }
-        }
-      } catch (e) {
-        logCmd.error(`Poll vote gagal (chat=${from}):`, e)
-        await ryzu.sendMessage(from, { text: `❌ Poll error: ${e.message}` }, { quoted: msg })
-      }
-      return
+    // ─── MENU: BALAS ANGKA KE PESAN MENU ───────────────────────────────────
+    // Balasan "3" ke pesan menu bot diubah jadi command (mis. ".menu games").
+    if (/^\d{1,2}$/.test(rawText)) {
+      const replyTo = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId
+      const picked = replyTo && require("./lib/menuPicker").pickByNumber(replyTo, rawText)
+      if (picked) rawText = picked
     }
 
     const sendMsg = async (content, options = {}) => {
@@ -898,3 +863,5 @@ module.exports = async function ryzuHandler(ryzu, m) {
     notifyOwner(`⚠️ *BOT ERROR*\n\n${e.message}`, `main:${e.message}`)
   }
 }
+
+module.exports.ready = ready
