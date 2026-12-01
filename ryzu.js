@@ -52,6 +52,14 @@ const decodeJid = (jid) => {
   return jid
 }
 
+// true kalau userRPG.json rusak DAN gagal dicadangkan: jangan timpa file
+// aslinya sampai owner memperbaikinya, supaya data lama masih bisa dipulihkan.
+let localWriteBlocked = false
+const writeLocalRPG = () => {
+  if (localWriteBlocked) return
+  fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2))
+}
+
 const funcs = {
   saveRPG: async (userId) => {
     try {
@@ -65,10 +73,10 @@ const funcs = {
           }
         }
       }
-      fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2))
+      writeLocalRPG()
     } catch (e) {
       logDb.throttle("error", "saveRPG", 60 * 1000, `saveRPG gagal (user=${userId || "semua"}), simpan ke JSON lokal:`, e.message)
-      try { fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2)) } catch (_) {}
+      try { writeLocalRPG() } catch (_) {}
     }
   },
 
@@ -219,8 +227,17 @@ async function init() {
       } catch (err) {
         // Amankan file asli dulu supaya tidak tertimpa data kosong saat saveRPG.
         const backup = `${dbPath}.corrupt-${Date.now()}`
-        try { fs.copyFileSync(dbPath, backup) } catch (_) {}
-        logBoot.error(`${dbPath} rusak/tidak bisa dibaca, salinan disimpan di ${backup}, mulai dengan data kosong:`, err.message)
+        try {
+          fs.copyFileSync(dbPath, backup)
+          logBoot.error(`${dbPath} rusak/tidak bisa dibaca, salinan disimpan di ${backup}, mulai dengan data kosong:`, err.message)
+        } catch (copyErr) {
+          localWriteBlocked = true
+          logBoot.error(
+            `${dbPath} rusak dan gagal dicadangkan (${copyErr.message}). ` +
+            "File TIDAK akan ditimpa; data RPG baru hanya tersimpan di MongoDB sampai file diperbaiki:",
+            err.message
+          )
+        }
       }
     }
   }
