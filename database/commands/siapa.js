@@ -1,6 +1,6 @@
 module.exports = {
   name: "siapa",
-  alias: ["who"],
+  alias: [], // ".who" dipakai w.js (lacak pengirim pesan)
 
   execute: async ({ ryzu, from, msg, reply }) => {
     const isGroup = msg.key.remoteJid.endsWith("@g.us")

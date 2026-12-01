@@ -1,12 +1,19 @@
 const buff = require('../../lib/equipmentBuff');
 const dura = require('../../lib/durability');
+const { tierOf } = require('../../lib/rpgUtils');
 
 module.exports = {
     name: "equipment",
     alias: ["equip", "gear"],
     execute: async ({ sender, reply, funcs }) => {
         funcs.checkUser(sender);
-        const u = global.rpg[sender];
+        // Salinan untuk tampilan saja → data user tidak diubah oleh command ini
+        const src = global.rpg[sender];
+        const u = { durability: {} };
+        for (const k of ["sword", "armor", "rod"]) {
+            u[k] = tierOf(src[k]);
+            u.durability[k] = Number(src.durability?.[k]) || 0;
+        }
 
         let txt = `🛡️ *EQUIPMENT DETAIL*\n\n`;
 

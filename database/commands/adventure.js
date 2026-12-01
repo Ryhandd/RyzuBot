@@ -1,6 +1,6 @@
 const buff = require('../../lib/equipmentBuff');
 const dura = require('../../lib/durability');
-const { safeNum, addMoney, addExp } = require('../../lib/rpgUtils');
+const { safeNum, addMoney, addExp, tierOf, TIERS } = require('../../lib/rpgUtils');
 
 module.exports = {
     name: "adventure",
@@ -13,7 +13,9 @@ module.exports = {
         user.health = safeNum(user.health, user.maxHealth || 100);
         user.maxHealth = safeNum(user.maxHealth, 100);
         user.kayu = safeNum(user.kayu);
-        user.armor = safeNum(user.armor);
+        user.armor = tierOf(user.armor); // dulu safeNum() → armor string jadi 0 (armor hilang)
+        user.durability = user.durability || {};
+        user.durability.armor = safeNum(user.durability.armor);
 
         // ===== CEK HP =====
         if (user.health < 30) {
@@ -40,16 +42,16 @@ module.exports = {
 
         // ===== DURABILITY =====
         if (user.armor && user.durability?.armor > 0) {
-            user.durability.armor -= dura.lose(user.armor, "armor");
+            user.durability.armor = Math.max(0, user.durability.armor - dura.lose(user.armor, "armor"));
         }
 
         // ===== DAMAGE =====
         const baseDamage = Math.floor(Math.random() * 18) + 8;
-        const reduce = Math.floor(user.armor * 1.5);
+        const reduce = user.armor && user.durability.armor > 0 ? Math.floor((TIERS.indexOf(user.armor) + 1) * 1.5) : 0;
 
         let damage = Math.max(3, baseDamage - reduce);
 
-        const armorReduce = safeNum(buff.armorReduce(user.armor));
+        const armorReduce = safeNum(buff.armorReduce(user.armor, user.durability.armor));
         damage = Math.floor(damage * (1 - armorReduce));
 
         if (user.adventure_badge)

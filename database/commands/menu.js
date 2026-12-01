@@ -419,7 +419,7 @@ function getSubMenuText(sub, prefix) {
 
 const menuModule = {
   name: 'menu',
-  alias: ['help'],
+  alias: [], // 'help' sudah dipakai help.js
   getSubMenuText,
   execute: async ({ ryzu, from, msg, reply, pushname, prefix, sender, funcs, args, isGroup }) => {
     funcs.checkUser(sender)

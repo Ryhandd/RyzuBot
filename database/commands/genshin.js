@@ -26,14 +26,26 @@ const categoryMap = {
   "nations": "nations"
 };
 
+const RAW_DATA = "https://raw.githubusercontent.com/genshindev/api/master/assets/data";
+
+// Detail item: genshin.jmp.blue dulu, kalau down pakai data mentah repo genshindev/api di GitHub
+async function getDetail(cat, id) {
+  if (!/^[a-z0-9-]+$/.test(id)) throw new Error("id tidak valid");
+  try {
+    return (await axios.get(`https://genshin.jmp.blue/${cat}/${id}`, { timeout: 15000 })).data;
+  } catch (e) {
+    if (e.response && e.response.status === 404) throw e;
+    const res = await axios.get(`${RAW_DATA}/${cat}/${id}/en.json`, { timeout: 15000 });
+    return res.data;
+  }
+}
+
 // Search across categories to find the entity and its category
 async function findEntity(id) {
   const categories = ["characters", "weapons", "artifacts", "boss/weekly-boss", "enemies", "nations", "elements", "domains"];
   for (const cat of categories) {
     try {
-      const url = `https://genshin.jmp.blue/${cat}/${id}`;
-      const res = await axios.get(url);
-      return { category: cat, data: res.data };
+      return { category: cat, data: await getDetail(cat, id) };
     } catch (e) {
       // Continue searching
     }
@@ -189,26 +201,25 @@ Daftar kategori yang tersedia:
             await reply(`⏳ Mengunduh gambar *${imageType}* untuk *${itemId}*...`);
             const imageUrl = `https://genshin.jmp.blue/${mappedCategory}/${itemId}/${imageType}`;
             try {
-              const resImage = await axios.get(imageUrl, { responseType: "arraybuffer" });
+              const resImage = await axios.get(imageUrl, { responseType: "arraybuffer", timeout: 20000 });
               const buffer = Buffer.from(resImage.data, "binary");
               return await ryzu.sendMessage(from, { 
                 image: buffer, 
                 caption: `🖼️ *GENSHIN IMAGE*\n\n• Item: ${itemId}\n• Jenis: ${imageType}` 
               }, { quoted: msg });
             } catch (e) {
-              return reply(`❌ Gambar jenis *${imageType}* tidak ditemukan untuk *${itemId}*.`);
+              return reply(`❌ Gambar jenis *${imageType}* tidak ditemukan untuk *${itemId}* (atau server gambar Genshin sedang down).`);
             }
           } else {
             // User requested details specifying category: .genshin characters arlecchino
             await reply(`⏳ Mengambil detail *${itemId}*...`);
             try {
-              const resData = await axios.get(`https://genshin.jmp.blue/${mappedCategory}/${itemId}`);
-              const detailsText = formatDetails(mappedCategory, resData.data, itemId);
+              const detailsText = formatDetails(mappedCategory, await getDetail(mappedCategory, itemId), itemId);
 
               // Try to fetch image list if possible
               let imagesListText = "";
               try {
-                const resList = await axios.get(`https://genshin.jmp.blue/${mappedCategory}/${itemId}/list`);
+                const resList = await axios.get(`https://genshin.jmp.blue/${mappedCategory}/${itemId}/list`, { timeout: 10000 });
                 if (resList.data && resList.data.length > 0) {
                   imagesListText = `\n\n🖼️ *GAMBAR YANG TERSEDIA:*\n` + resList.data.map(img => `- \`${img}\``).join("\n") + `\n\n💡 Ketik \`${prefix}genshin ${itemId} <jenis_gambar>\` untuk mendownload gambar.`;
                 }
@@ -225,7 +236,7 @@ Daftar kategori yang tersedia:
           // User requested list of elements in category: .genshin characters
           await reply(`⏳ Mengambil daftar item dari kategori *${arg0}*...`);
           try {
-            const resList = await axios.get(`https://genshin.jmp.blue/${mappedCategory}`);
+            const resList = await axios.get(`https://genshin.jmp.blue/${mappedCategory}`, { timeout: 15000 });
             const items = Array.isArray(resList.data) ? resList.data : (resList.data.types || []);
             
             if (items.length === 0) {
@@ -235,7 +246,7 @@ Daftar kategori yang tersedia:
             const formattedList = items.map(item => `\`${item}\``).join(", ");
             return reply(`📋 *DAFTAR ITEM DI KATEGORI ${arg0.toUpperCase()}* (${items.length} item):\n\n${formattedList}\n\n💡 Ketik \`${prefix}genshin <nama_item>\` untuk melihat detail.`);
           } catch (e) {
-            return reply(`❌ Gagal mengambil daftar item untuk kategori *${arg0}*.`);
+            return reply(`❌ Gagal mengambil daftar item untuk kategori *${arg0}* (server data Genshin sedang down). Coba langsung \`${prefix}genshin <nama_item>\`, mis. \`${prefix}genshin albedo\`.`);
           }
         }
       }
@@ -259,14 +270,14 @@ Daftar kategori yang tersedia:
         await reply(`⏳ Mengunduh gambar *${imageType}* untuk *${itemId}*...`);
         const imageUrl = `https://genshin.jmp.blue/${category}/${itemId}/${imageType}`;
         try {
-          const resImage = await axios.get(imageUrl, { responseType: "arraybuffer" });
+          const resImage = await axios.get(imageUrl, { responseType: "arraybuffer", timeout: 20000 });
           const buffer = Buffer.from(resImage.data, "binary");
           return await ryzu.sendMessage(from, { 
             image: buffer, 
             caption: `🖼️ *GENSHIN IMAGE*\n\n• Item: ${itemId}\n• Jenis: ${imageType}` 
           }, { quoted: msg });
         } catch (e) {
-          return reply(`❌ Gambar jenis *${imageType}* tidak ditemukan untuk *${itemId}*.`);
+          return reply(`❌ Gambar jenis *${imageType}* tidak ditemukan untuk *${itemId}* (atau server gambar Genshin sedang down).`);
         }
       } else {
         // Display details and available images
@@ -274,7 +285,7 @@ Daftar kategori yang tersedia:
 
         let imagesListText = "";
         try {
-          const resList = await axios.get(`https://genshin.jmp.blue/${category}/${itemId}/list`);
+          const resList = await axios.get(`https://genshin.jmp.blue/${category}/${itemId}/list`, { timeout: 10000 });
           if (resList.data && resList.data.length > 0) {
             imagesListText = `\n\n🖼️ *GAMBAR YANG TERSEDIA:*\n` + resList.data.map(img => `- \`${img}\``).join("\n") + `\n\n💡 Ketik \`${prefix}genshin ${itemId} <jenis_gambar>\` untuk mendownload gambar.`;
           }

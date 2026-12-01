@@ -198,7 +198,7 @@ module.exports = {
   async execute({ ryzu, from, msg, command, q, reply, prefix, pushname, sender }) {
 
     // ================= S / STIKER =================
-    if (["s", "stiker"].includes(command)) {
+    if (["sticker", "s", "stiker"].includes(command)) {
       const quoted = getQuoted(msg)
       const media =
         quoted?.imageMessage ||

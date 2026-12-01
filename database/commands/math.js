@@ -12,7 +12,7 @@ module.exports = {
             return reply("Masih ada Math lain yang berjalan! Jawab dulu atau ketik *nyerah*.");
         }
 
-        if (!args) {
+        if (!args[0]) {
             return reply(
 `🧮 *MATH GAME*
 ━━━━━━━━━━━━━━
@@ -32,7 +32,7 @@ Pilih mode untuk memulai:
             );
         }
 
-        const mode = args.toLowerCase();
+        const mode = args[0].toLowerCase();
 
         const modes = {
             noob:   { exp: 500,  money: 5000 },
@@ -49,7 +49,18 @@ Pilih mode untuk memulai:
         const rewardExp = modes[mode].exp;
         const rewardMoney = modes[mode].money;
 
-        const pick = dbMath[Math.floor(Math.random() * dbMath.length)];
+        // Soal dipilih sesuai mode (dulu semua mode mengambil dari seluruh soal,
+        // jadi "insane" = soal sama dengan "noob" tapi hadiah 16x)
+        const levelsByMode = {
+            noob:   ["noob"],
+            easy:   ["easy"],
+            normal: ["medium"],
+            hard:   ["hard", "master"],
+            insane: ["grandmaster", "legendary", "mythic", "god"]
+        };
+        const pool = dbMath.filter(q => levelsByMode[mode].includes(q.level));
+        const source = pool.length ? pool : dbMath;
+        const pick = source[Math.floor(Math.random() * source.length)];
 
         let teksSoal = `🧮 *MATH GAME*\n━━━━━━━━━━━━━━\n🎚 Mode: *${mode.toUpperCase()}*\n⏳ Waktu: 30 Detik\n\n❓ Soal:\n${pick.soal}\n\n🎁 Hadiah:\n💰 ${rewardMoney.toLocaleString()} Money\n✨ ${rewardExp.toLocaleString()} EXP\n\n✍️ Balas/Reply pesan ini untuk menjawab!\n🏳️ Balas/Reply pesan ini & ketik *nyerah* untuk menyerah`;
 

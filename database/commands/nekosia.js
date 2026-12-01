@@ -197,7 +197,14 @@ random, catgirl, foxgirl, wolfgirl, animal-ears, tail, cute, girl, young-girl, m
       
       await reply(`⏳ Mengambil ${options.count} gambar anime...`)
 
-      const res = await axios.get(apiUrl)
+      // nekosia kadang memblokir IP server (HTTP 403) → cadangan nekos.best
+      let res
+      try {
+        res = await axios.get(apiUrl, { timeout: 20000, headers: { 'User-Agent': 'RyzuBot/2.5 (WhatsApp bot)' } })
+      } catch (e) {
+        console.warn('[NEKOSIA] gagal, pakai nekos.best:', e.message)
+        res = { data: await nekosBestFallback(options.count) }
+      }
       
       if (res.data && res.data.success) {
         let imagesToSend = []
@@ -357,7 +364,25 @@ const setOption = (key, val, options) => {
   }
 }
 
+// Cadangan: nekos.best (gratis, tanpa key). Hasil dibentuk mirip respons nekosia.
+const nekosBestFallback = async (count) => {
+  try {
+    const r = await axios.get(`https://nekos.best/api/v2/neko?amount=${Math.min(20, Math.max(1, count))}`, { timeout: 15000 })
+    const images = (r.data?.results || []).map((x) => ({
+      fallback: true,
+      image: { original: { url: x.url } },
+      source: { url: x.source_url },
+      attribution: { artist: { username: x.artist_name } }
+    }))
+    if (!images.length) return { success: false }
+    return count > 1 ? { success: true, images } : { success: true, ...images[0] }
+  } catch (_) {
+    return { success: false }
+  }
+}
+
 const makeCaption = (img) => {
+  if (img.fallback) return `✨ *RANDOM NEKO* ✨\n🎨 Artist: ${img.attribution?.artist?.username || '-'}\n🔗 ${img.source?.url || '-'}\n_(sumber cadangan: nekos.best)_`
   const category = img.category || '-'
   const rating = img.rating || 'safe'
   const artist = img.attribution?.artist?.username || 'Unknown'

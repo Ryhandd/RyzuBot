@@ -21,3 +21,8 @@ database.db-wal
 RyzuBot.md
 prompt.txt
 agy.txt
+bin
+
+# cookies YouTube untuk yt-dlp (rahasia, jangan di-commit)
+cookies.txt
+*.cookies.txt

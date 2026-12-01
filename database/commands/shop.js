@@ -62,7 +62,7 @@ module.exports = {
         };
 
         // ================= SHOW SHOP =================
-        if (!args[0] && command === "shop") {
+        if (command === "shop") {
             let text = `┏━━━ 🛒 *RPG SHOP* ━━━\n`;
             text += `┃ 💰 Uang: ${format(user.money)}\n`;
             text += `┗━━━━━━━━━━━━━━━━━━━\n\n`;
