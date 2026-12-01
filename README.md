@@ -1,174 +1,167 @@
-# 🤖 Ryzu WhatsApp Bot
+# 🤖 RyzuBot
 
-RyzuBot adalah WhatsApp Bot multi-fungsi berkinerja tinggi berbasis **Baileys (`@whiskeysockets/baileys`)** yang menyajikan berbagai fitur interaktif seperti RPG & Ekonomi, Game Seru, Game Werewolf Multiplayer, Pencarian Media (Pinterest, YouTube, dll), dan terintegrasi dengan sinkronisasi sesi Cloud ke MongoDB.
+Bot WhatsApp multi-fungsi berbasis [Baileys](https://github.com/WhiskeySockets/Baileys)
+(`@whiskeysockets/baileys`). Bisa dipakai di grup maupun private chat.
+
+**Fitur utama**
+
+- 🎵 **Downloader**: YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd
+- 🧷 **Sticker**: gambar/video ke sticker, meme, quote card, brat, audio sticker (`.sa`)
+- 🤖 **AI**: tanya jawab, chatbot Shimi/Simi, buat gambar, perjelas foto, text-to-speech
+- 🎲 **Game**: tebak-tebakan, tic-tac-toe, suit, family100, catur vs AI, Werewolf multiplayer
+- ⚔️ **RPG & Ekonomi**: adventure, mining, fishing, crafting, toko, investasi, gacha, leaderboard
+- 👥 **Admin grup**: kick, add, promote/demote, tagall, hidetag, hapus pesan
+- 💾 **Sesi di MongoDB**: sesi WhatsApp dicadangkan otomatis, jadi pindah server tidak perlu pairing ulang
+- 🩺 **Health check**: endpoint `/healthz` untuk monitor uptime
+
+📋 **Daftar semua command: [`docs/COMMANDS.md`](docs/COMMANDS.md)**
+☁️ **Deploy ke InstaBox: [`docs/deploy-instabox.md`](docs/deploy-instabox.md)**
 
 ---
 
-## 🛠️ Persyaratan Sistem
-- **Node.js**: Versi `v18.x` atau lebih tinggi
-- **MongoDB**: Untuk pencadangan & sinkronisasi sesi secara otomatis
-- **FFmpeg**: Diperlukan untuk memproses media (audio/video/sticker)
-- **Akun WhatsApp**: Berfungsi sebagai nomor bot
+## Persyaratan
 
----
+- Node.js 18 atau lebih baru (disarankan 22)
+- FFmpeg (untuk sticker, audio, video)
+- MongoDB (disarankan [MongoDB Atlas](https://www.mongodb.com/atlas) gratis)
+- Nomor WhatsApp untuk bot
 
-## 🔑 Konfigurasi Environment (`.env`)
+## Mulai cepat (lokal)
 
-Buat berkas `.env` di root direktori proyek Anda dan isi variabel berikut:
-
-```env
-# --- KONEKSI DATABASE ---
-MONGO_URI=mongodb+srv://... # String koneksi MongoDB Anda
-
-# --- KONFIGURASI WHATSAPP BOT ---
-BOT_NUMBER=628xxxxxxxxx # Nomor WhatsApp utama bot (wajib menggunakan kode negara, tanpa '+' / 'spasi')
-OWNER_NUMBERS=628xxxxxxxxx,628yyyyyyyyy # Daftar nomor WhatsApp owner (pisahkan dengan koma jika lebih dari satu)
-LOGIN_METHOD= # Opsi: 'qr', 'pairing', atau kosongkan untuk memilih interaktif di terminal
-
-# --- AI & TRANSLATE API KEYS ---
-HF_TOKEN= # Hugging Face Token (untuk fitur AI pendukung)
-OPENAI_API_KEY= # OpenAI API Key
-GROQ_API_KEY= # Groq API Key
-OPENROUTER_API_KEY= # OpenRouter API Key
-DEEPSEEK_API_KEY= # DeepSeek API Key
-
-# --- VOICE & AUDIO GENERATOR ---
-ELEVENLABS_API_KEY= # ElevenLabs API Key (untuk Text-to-Speech)
-VOICE_ID= # ElevenLabs Voice ID (contoh: GrxM8OEUWBzyFR2xP2Qd)
-
-# --- DOWNLOADER & UTILITY APIS ---
-BETABOTZ_KEY= # API Key dari api.betabotz.eu.org (untuk ytmp3, ytmp4, dll)
-ONEPUNYA_KEY= # API Key dari Onepunya API
-VELIXS_KEY= # API Key dari api.velixs.com (untuk ID Game Checker)
+```bash
+git clone https://github.com/Ryhandd/RyzuBot.git
+cd RyzuBot
+npm install
+cp .env.example .env   # lalu isi nilainya
+npm start
 ```
 
-> [!IMPORTANT]
-> - Jika menggunakan `LOGIN_METHOD=pairing`, pastikan `BOT_NUMBER` telah diisi dengan benar di berkas `.env` karena bot akan menggunakan nomor tersebut untuk meminta kode pairing ke WhatsApp.
+Saat pertama jalan:
 
----
+- `LOGIN_METHOD=pairing`: terminal menampilkan **KODE PAIRING ANDA**. Di HP buka
+  **WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor
+  telepon saja**, lalu masukkan kodenya.
+- `LOGIN_METHOD=qr`: terminal menampilkan QR. Di HP buka **WhatsApp → Perangkat
+  tertaut → Tautkan perangkat**, lalu scan QR-nya.
 
-## 🚀 Panduan Deployment
+Setelah tersambung, kirim `.menu` ke nomor bot.
 
-Pilih metode deployment yang sesuai dengan infrastruktur Anda:
+Kalau `LOGIN_METHOD` kosong dan terminal interaktif, bot menanyakan mau pakai
+QR atau pairing.
 
-### 1. 💻 Local Deployment (Windows / Linux / macOS)
-Untuk menjalankan bot di komputer lokal atau Virtual Private Server (VPS) secara manual:
+## Konfigurasi `.env`
 
-1. **Unduh & Pasang FFmpeg**:
-   - **Windows**: Unduh FFmpeg dari situs resmi, ekstrak, dan masukkan direktori `bin` ke dalam *System Environment Variables (PATH)*.
-   - **Linux (Ubuntu/Debian)**: Jalankan `sudo apt update && sudo apt install ffmpeg -y`.
-   - **macOS**: Jalankan `brew install ffmpeg`.
-2. **Instal Dependensi**:
-   Jalankan perintah berikut di terminal/command prompt:
-   ```bash
-   npm install
-   ```
-3. **Mulai Bot**:
-   Jalankan bot menggunakan perintah:
-   ```bash
-   npm start
-   ```
+Salin dari [`.env.example`](.env.example). Yang wajib diisi:
 
----
-
-### 2. 🎛️ Pterodactyl Panel (Shared Hosting / Bot Hosting)
-Pterodactyl sangat populer digunakan untuk menjalankan bot secara 24/7 di layanan hosting bot:
-
-1. **Persiapkan File**:
-   - Kompres seluruh isi folder `RyzuBot` ke dalam format `.zip` (kecuali folder `node_modules` dan `.env` lokal).
-   - Masuk ke File Manager di panel Pterodactyl Anda, unggah berkas `.zip` tersebut, lalu ekstrak.
-2. **Konfigurasi Environment**:
-   - Buat berkas baru bernama `.env` menggunakan fitur editor di panel File Manager.
-   - Salin isi dari konfigurasi environment di atas dan isi nilainya.
-3. **Konfigurasi Startup**:
-   - Masuk ke tab **Startup** di Pterodactyl.
-   - Pastikan **JS File / Entrypoint** diatur ke `index.js`.
-   - Jika ada variabel `Metode Login` di startup panel, sesuaikan atau biarkan bot membaca dari `.env`.
-4. **Instalasi Dependensi**:
-   - Masuk ke tab **Console** lalu klik tombol **Start**. 
-   - Sebagian besar *Egg* Node.js pada Pterodactyl akan mendeteksi `package.json` secara otomatis dan melakukan `npm install` sebelum menjalankan bot.
-   - Jika bot gagal berjalan karena dependensi hilang, klik tombol **Reinstall** pada menu pengaturan server Pterodactyl Anda.
-5. **Koneksi WhatsApp**:
-   - Lihat konsol Pterodactyl Anda. QR Code (ASCII) atau Pairing Code akan tercetak di log konsol. Gunakan kode tersebut untuk menautkan perangkat WhatsApp Anda.
-
----
-
-### 3. 🚂 Railway Deployment (Cloud Platform)
-Untuk men-deploy bot tanpa server fisik menggunakan Railway:
-
-1. **Hubungkan dengan GitHub**:
-   Buat repositori pribadi (*private repository*) di GitHub Anda dan unggah seluruh berkas proyek `RyzuBot` (pastikan `node_modules` dan `.env` masuk ke dalam `.gitignore`).
-2. **Buat Project di Railway**:
-   - Masuk ke dashboard Railway, pilih **New Project** -> **Deploy from GitHub repo**.
-   - Pilih repositori `RyzuBot` Anda.
-3. **Tambahkan Database MongoDB (Opsional jika sudah ada)**:
-   - Anda bisa menambahkan layanan MongoDB bawaan dari Railway atau menggunakan MongoDB Atlas eksternal.
-4. **Konfigurasi Variabel Lingkungan (Variables)**:
-   - Masuk ke tab **Variables** di Railway.
-   - Masukkan seluruh isi dari berkas `.env` satu per satu sebagai key-value (terutama `MONGO_URI`, `OWNER_NUMBERS`, `BOT_NUMBER`, dll).
-   - Atur `LOGIN_METHOD` menjadi `qr` atau `pairing`.
-5. **Proses Deploy**:
-   - Railway akan mendeteksi berkas `Procfile` secara otomatis (`worker: node index.js`) dan menjalankan bot di latar belakang.
-   - Buka tab **Deployments** -> **View Logs** untuk melihat proses *generate* QR Code atau Pairing Code untuk ditautkan ke WhatsApp Anda.
-
-### 4. ☁️ InstaBox (VPS 24/7 + Anti Auto-Pause)
-
-InstaBox mem-pause mesin kalau tidak ada trafik masuk. Bot menyediakan endpoint
-`/healthz` untuk dipantau [Uptime Robot](https://uptimerobot.com) setiap 5 menit,
-sehingga mesin dianggap aktif terus.
-
-Panduan lengkap: [`docs/uptime-robot.md`](docs/uptime-robot.md)
-
-Ringkasnya:
-
-1. Pasang bot: `curl -fsSL https://raw.githubusercontent.com/Ryhandd/RyzuBot/main/instabox-install.sh | bash`
-2. Isi `.env`: `bash /opt/ryzubot/RyzuBot/set-env.sh`
-3. Cek `curl -s localhost:3000/healthz` → harus `OK bot=connected ws=open ...`
-4. Daftar Uptime Robot → **Add New Monitor** → tipe **Keyword** →
-   URL `http://<ip-mesin>:3000/healthz`, keyword `OK`, interval 5 menit.
-
-Endpoint yang tersedia:
-
-| URL | Kegunaan |
+| Variabel | Keterangan |
 |---|---|
-| `/healthz` | teks `OK ...` (200) / `FAIL ...` (503) — untuk Uptime Robot keyword |
-| `/health` | JSON status lengkap (bot, ws, mongo, uptime, RAM, reconnect) |
-| `HEAD /` | 200 kosong — ping ringan |
+| `BOT_NUMBER` | Nomor bot, angka saja dengan kode negara (`6281234567890`) |
+| `OWNER_NUMBERS` | Nomor owner, pisah koma (`628111,628222`) |
+| `LOGIN_METHOD` | `pairing` atau `qr` |
+| `MONGO_URI` | Connection string MongoDB (`mongodb+srv://...`) |
+| `AI_API_KEY` | API key AI (dipakai `.ai`, `.shimi`, `.simi`) |
 
----
+Opsional:
 
-## 💾 Manajemen Sesi (Cloud Sync)
+| Variabel | Keterangan |
+|---|---|
+| `AI_BASE_URL`, `AI_MODEL` | Endpoint & model AI (default di `.env.example`) |
+| `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Fallback AI |
+| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`) |
+| `BETA_KEY` | `.scribd` |
+| `VELIXS_KEY` | `.translate`, `.id` |
+| `HF_TOKEN` | `.aiimg` |
+| `ELEVENLABS_API_KEY`, `VOICE_ID` | `.say` (text-to-speech) |
+| `STICKER_PACK`, `STICKER_AUTHOR` | Watermark sticker (default: nomor bot) |
+| `PORT` | Port health check, default `3000` |
+| `RESET_SESSION` | `true` untuk hapus sesi lama saat start |
+| `FORCE_TAKEOVER` | `true` untuk paksa ambil alih dari instance lain |
 
-RyzuBot dilengkapi dengan sinkronisasi sesi berbasis cloud yang sangat andal:
-- **Pencadangan Otomatis**: Setiap kali ada pembaruan sesi (seperti pergantian kunci enkripsi dari Baileys), bot akan mencadangkan folder sesi (`RyzuSesi`) langsung ke database MongoDB.
-- **Pemulihan Otomatis**: Jika Anda berpindah server, melakukan *redeploy*, atau folder `RyzuSesi` di lokal terhapus, bot akan mengunduh dan memulihkan sesi dari MongoDB saat startup. Anda tidak perlu melakukan scan ulang QR Code.
+> [!IMPORTANT]
+> `.env` berisi rahasia. Jangan pernah di-commit (sudah ada di `.gitignore`).
 
----
+## Deploy
 
-## 📋 Fitur Utama & Perintah
+### InstaBox (disarankan, 24/7)
 
-> [!NOTE]
-> - **Dukungan Chat**: Bot dapat digunakan secara fleksibel di **Private Chat (PC)** maupun **Grup WhatsApp (GC)**.
-> - **Akses Tanpa Daftar & Bebas Limit**: Seluruh fitur utama bot (AI, Downloader, Media, Games, Sticker, Tools, Fun) dapat digunakan oleh **semua pengguna tanpa perlu mendaftar (`.daftar`)** dan **tanpa batasan limit/premium**.
-> - **Pendaftaran Akun (`.daftar`)**: Pendaftaran akun hanya diperlukan apabila Anda ingin menggunakan fitur **RPG & Ekonomi**.
+Bot berjalan sebagai service systemd `ryzubot` di `/opt/ryzubot/RyzuBot`.
 
-### ⚔️ RPG & Ekonomi *(Memerlukan Registrasi `.daftar`)*
-- **Registrasi & Profil**: `.register / .daftar <nama>`, `.me`, `.limit`, `.kolam`.
-- **Aktivitas RPG**: `.adventure`, `.mining`, `.fishing`, `.hunt`, `.heal`.
-- **Kerajinan & Perlengkapan**: `.craft`, `.upgrade`, `.repair`, `.equipment`, `.buff`.
-- **Ekonomi & Toko**: `.money`, `.shop`, `.buy`, `.sell`, `.tf`, `.invest`, `.tarik`.
-- **Kriminal & Peringkat**: `.maling`, `.rampok`, `.top`.
-- **Hadiah & Lotre**: `.open`, `.daily`, `.weekly`, `.monthly`, `.yearly`, `.lotre`.
+```bash
+# pasang (jalankan 2x: pertama membuat .env, kedua menyalakan service)
+curl -fsSL https://raw.githubusercontent.com/Ryhandd/RyzuBot/main/instabox-install.sh | bash
+bash /opt/ryzubot/RyzuBot/set-env.sh
+curl -fsSL https://raw.githubusercontent.com/Ryhandd/RyzuBot/main/instabox-install.sh | bash
 
-### 🎲 Game Interaktif & Werewolf Multiplayer *(Bisa Tanpa Daftar)*
-- **Multiplayer**: `.tictactoe`, `.suit`, `.family100`.
-- **Tebak-tebakan**: `.tebakgambar`, `.tebakgenshin`, `.tebakcharanime`, `.tebakheromlbb`, `.tekateki`, `.asahotak`.
-- **Kasino & Klasik**: `.math`, `.judi`, `.slot`, `.chess`.
-- **Werewolf Room**: `.ww join`, `.ww start`, `.ww info`, `.ww cektim`, `.ww kill`, `.ww protect`, `.ww ramal`, `.ww vote`, `.ww next`, `.ww out`, `.ww reset`, `.ww leaderboard`, `.cekrole`.
+# lihat kode pairing
+sudo journalctl -u ryzubot -f
 
-### 🔮 Fitur Lainnya *(Bisa Tanpa Daftar & Bebas Limit)*
-- **Sistem Gacha**: `.gacha`, `.gacha 10`, `.gachainfo`, `.gachadex`, `.buy gacha_ticket`.
-- **Pencarian Media & Keanu**: `.pinterest <query>`, `.neko`, `.waifu`, `.meme`, `.darkjokes`, `.keanu [w] [h] [-y] [-g]`.
-- **Downloader**: Pengunduhan media langsung dari YouTube (audio `.play`/`.ytmp3` & video `.ytmp4`), TikTok (termasuk audio track asli), Instagram, Facebook, Scribd, dan MediaFire.
-- **Utilitas & Alat**: `.screenshot / .ss <url>`, `.qr <teks/link>`, `.shorturl <url>`, `.base64`, `.biner`, `.calc`.
-- **Wiki Game Database**: `.genshin / .gi` untuk eksplorasi data game Genshin Impact (karakter, senjata, artifak, musuh, dll.) dan mengunduh aset gambar/kartu karakter secara langsung.
+# update
+cd /opt/ryzubot/RyzuBot && git pull && npm install --omit=dev && sudo systemctl restart ryzubot
+```
+
+Panduan lengkap, termasuk reset sesi dan troubleshooting:
+**[`docs/deploy-instabox.md`](docs/deploy-instabox.md)**.
+Supaya mesin tidak auto-pause: [`docs/uptime-robot.md`](docs/uptime-robot.md).
+
+### Lainnya
+
+- **PM2**: `pm2 start ecosystem.config.json` (sesuaikan `cwd` di file itu).
+- **Docker**: `docker build -t ryzubot . && docker run -d --env-file .env -p 3000:3000 ryzubot`.
+  Pakai `LOGIN_METHOD=pairing`, lalu `docker logs -f <container>` untuk kode pairing.
+- **Railway / Heroku**: otomatis memakai `Procfile` (`worker: node index.js`). Isi
+  variabel `.env` di dashboard, kode pairing muncul di log deploy.
+- **Pterodactyl**: upload repo (tanpa `node_modules`), buat `.env` di File Manager,
+  set entrypoint `index.js`, lalu Start. Kode pairing muncul di Console.
+
+## Health check
+
+| URL | Isi |
+|---|---|
+| `/healthz` | `OK bot=connected ...` (200) atau `FAIL ...` (503) |
+| `/health` | JSON status lengkap (bot, websocket, mongo, uptime, RAM) |
+| `HEAD /` | 200 kosong |
+
+## Manajemen sesi
+
+- Sesi disimpan di folder `RyzuSesi/` dan dicadangkan otomatis ke MongoDB.
+- Kalau folder sesi hilang (pindah server, redeploy), bot memulihkannya dari MongoDB saat start.
+- Reset total (logout/ganti nomor): **matikan bot dulu**, jalankan `npm run reset`
+  (pastikan sesi MongoDB ikut terhapus), lalu start ulang dan pairing lagi.
+- Bot mencatat instance yang aktif di MongoDB supaya dua proses tidak memakai sesi
+  yang sama bersamaan (penyebab umum logout `401`/`405`).
+
+## Struktur folder
+
+```
+index.js              # koneksi WhatsApp, login, health server
+ryzu.js               # handler pesan & router command
+database/commands/    # satu file = satu command (name, alias, execute)
+lib/                  # helper: AI, MongoDB, sticker, RPG, catur, dll
+scrape/               # scraper/AI tambahan
+docs/                 # dokumentasi
+instabox-install.sh   # installer InstaBox (systemd)
+set-env.sh            # pengisi .env interaktif
+reset_sesi.js         # hapus sesi lokal + MongoDB (npm run reset)
+```
+
+### Menambah command
+
+Buat file baru di `database/commands/`:
+
+```js
+module.exports = {
+  name: "halo",
+  alias: ["hai"],
+  execute: async ({ reply, pushname }) => {
+    reply(`Halo ${pushname}!`)
+  },
+}
+```
+
+Restart bot, lalu `.halo` atau `.hai` langsung bisa dipakai. Konteks lain yang
+tersedia di `execute`: `ryzu`, `msg`, `from`, `sender`, `args`, `q`, `prefix`,
+`command`, `isGroup`, `isAdmin`, `isBotAdmin`, `isCreator`, `participants`, `quoted`.
+
+## Lisensi
+
+MIT
