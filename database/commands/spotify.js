@@ -3,6 +3,19 @@ const yts = require("yt-search")
 const { downloadYoutube } = require("../../lib/youtube")
 const { UA } = require("../../lib/downloader")
 
+/** Link Spotify valid → URL https://open.spotify.com/... ; selain itu null. */
+function parseSpotifyUrl(text) {
+  const raw = (String(text || "").match(/https?:\/\/\S+/) || [])[0]
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== "https:" || u.hostname !== "open.spotify.com") return null
+    return `https://open.spotify.com${u.pathname}`
+  } catch (_) {
+    return null
+  }
+}
+
 module.exports = {
   name: "spotify",
   alias: ["spotifydl", "sp", "spdl"],
@@ -20,9 +33,10 @@ module.exports = {
       // 1️⃣ Dapatkan metadata judul & artis dari link Spotify secara langsung (HTML parsing)
       try {
         console.log(`[SPOTIFY] Mengambil metadata dari link...`)
-        const spUrl = (q.match(/https?:\/\/[^\s]*spotify\.com\/[^\s]+/i) || [])[0]
+        const spUrl = parseSpotifyUrl(q)
         if (!spUrl) throw new Error("bukan link Spotify")
-        const res = await axios.get(spUrl, { timeout: 20000, headers: { "User-Agent": UA } });
+        // Hanya ke open.spotify.com, tanpa mengikuti redirect ke host lain
+        const res = await axios.get(spUrl, { timeout: 20000, maxRedirects: 0, headers: { "User-Agent": UA } });
         const html = res.data;
         const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
         if (titleMatch) {
@@ -45,7 +59,7 @@ module.exports = {
 
       // 2️⃣ Cari lagu tersebut di YouTube
       // Bukan link Spotify → anggap judul lagu
-      const isSpLink = /spotify\.com\//i.test(q)
+      const isSpLink = !!parseSpotifyUrl(q)
       if (!isSpLink) title = q
       if (isSpLink && title === "Spotify Song") return reply("❌ Gagal membaca info lagu dari link Spotify tersebut.")
       const searchQuery = isSpLink ? `${artist} - ${title}` : q;
@@ -53,6 +67,7 @@ module.exports = {
         console.log(`[SPOTIFY] Mencari di YouTube: "${searchQuery}"`);
         const search = await yts(searchQuery);
         const vid = search.videos[0];
+        if (vid && Number(vid.seconds) > 60 * 60) return reply("❌ Durasi lagu terlalu panjang (maksimal 1 jam).");
         if (vid) {
           videoUrl = vid.url;
           console.log(`[SPOTIFY] Menemukan video YouTube: ${videoUrl}`);
@@ -66,7 +81,7 @@ module.exports = {
       }
 
       // 3️⃣ Unduh audio dari YouTube (provider cadangan otomatis, hasil sudah MP3)
-      const yt = await downloadYoutube(videoUrl, { audio: true })
+      const yt = await downloadYoutube(videoUrl, { audio: true, maxDuration: 60 * 60 })
 
       await ryzu.sendMessage(from, {
         audio: yt.buffer,

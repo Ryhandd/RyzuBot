@@ -83,21 +83,32 @@ module.exports = {
       }
 
       const caption = `✅ *TikTok Downloader*\n\n${result.author ? `👤 ${result.author}\n` : ""}📌 ${(result.title || "-").slice(0, 300)}`
+      // Unduh semua media dulu. Gagal di tahap ini → aman pindah ke provider lain,
+      // karena belum ada yang terkirim ke user.
+      let media
       try {
-        if (result.images) {
-          // Unduh semua dulu, baru kirim → tidak ada kiriman setengah jadi
-          const imgs = []
-          for (const src of result.images.slice(0, 20)) imgs.push(await toBuffer(src))
-          for (let n = 0; n < imgs.length; n++) {
-            await ryzu.sendMessage(from, { image: imgs[n], caption: n === 0 ? `${caption}\n🖼️ ${result.images.length} foto` : undefined }, { quoted: msg })
-          }
-        } else {
-          const video = await toBuffer(result.video)
-          await ryzu.sendMessage(from, { video, mimetype: "video/mp4", caption }, { quoted: msg })
-        }
+        media = result.images
+          ? await Promise.all(result.images.slice(0, 20).map(toBuffer))
+          : [await toBuffer(result.video)]
       } catch (e) {
         errors.push(`${p.name} (unduh media): ${e.message}`)
         continue
+      }
+
+      // Tahap kirim: jangan pindah provider lagi (bisa bikin foto dobel)
+      let sent = 0
+      try {
+        if (result.images) {
+          for (; sent < media.length; sent++) {
+            await ryzu.sendMessage(from, { image: media[sent], caption: sent === 0 ? `${caption}\n🖼️ ${result.images.length} foto` : undefined }, { quoted: msg })
+          }
+        } else {
+          await ryzu.sendMessage(from, { video: media[0], mimetype: "video/mp4", caption }, { quoted: msg })
+          sent = 1
+        }
+      } catch (e) {
+        console.error(`[TIKTOK] gagal kirim media (${sent}/${media.length}):`, e.message)
+        return reply(sent ? `⚠️ Baru ${sent} dari ${media.length} foto yang terkirim, sisanya gagal dikirim.` : "❌ Media berhasil diunduh tapi gagal dikirim ke WhatsApp. Coba lagi.")
       }
       console.log(`[TIKTOK] ✅ ${p.name}`)
 

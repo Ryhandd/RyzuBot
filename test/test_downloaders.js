@@ -33,6 +33,8 @@ function gen(name, args) {
 const MP4 = gen("v.mp4", ["-f", "lavfi", "-i", "color=c=red:s=64x64:d=1", "-f", "lavfi", "-i", "sine=f=440:d=1", "-shortest", "-c:v", "libx264", "-c:a", "aac"])
 const M4A = gen("a.m4a", ["-f", "lavfi", "-i", "sine=f=440:d=1", "-c:a", "aac"])
 const MP3 = gen("a.mp3", ["-f", "lavfi", "-i", "sine=f=440:d=1", "-c:a", "libmp3lame"])
+const MP2 = gen("a.mp2", ["-f", "lavfi", "-i", "sine=f=440:d=1", "-c:a", "mp2"])
+const AAC_ID3 = Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]), gen("a.aac", ["-f", "lavfi", "-i", "sine=f=440:d=1", "-c:a", "aac", "-f", "adts"])])
 const JPG = gen("i.jpg", ["-f", "lavfi", "-i", "color=c=blue:s=32x32:d=1", "-frames:v", "1"])
 
 // ─── Router axios palsu ────────────────────────────────────────────────────
@@ -149,6 +151,18 @@ async function main() {
     assert.equal(sent.find((s) => s.audio).mimetype, "audio/mpeg")
   })
 
+  await test("slideshow: foto ke-2 gagal dikirim → tidak ulang dari awal / tidak dobel", async () => {
+    route("tikwm.com/api", () => ok({ code: 0, data: { images: ["https://cdn.test/1.jpg", "https://cdn.test/2.jpg", "https://cdn.test/3.jpg"] } }))
+    route("api/d/tiktok/v2", () => ok({ status: true, data: { images: ["https://cdn.test/1.jpg", "https://cdn.test/2.jpg", "https://cdn.test/3.jpg"] } }))
+    route(/cdn\.test\/\d\.jpg/, () => ok(JPG, { "content-type": "image/jpeg" }))
+    const { ctx, sent, replies } = makeCtx("tt", TT)
+    let n = 0
+    ctx.ryzu.sendMessage = async (jid, content) => { if (content.image && ++n === 2) throw new Error("socket closed"); sent.push(content) }
+    await tiktok.execute(ctx)
+    assert.equal(sent.filter((s) => s.image).length, 1)
+    assert.match(replies[replies.length - 1], /1 dari 3/)
+  })
+
   await test("tikwm error → fallback siputzx v2", async () => {
     route("tikwm.com/api", () => ok({ code: -1, msg: "Url parsing is failed!" }))
     route("api/d/tiktok/v2", () => ok({ status: true, data: { text: "v2", no_watermark_link: "https://cdn2.test/v.mp4" } }))
@@ -187,10 +201,31 @@ async function main() {
     assert.equal(parseYoutubeUrl("kokoronashi"), null)
   })
 
-  await test("isMp3 mengenali mp3 & menolak m4a/mp4", async () => {
+  await test("isMp3 mengenali mp3 & menolak m4a/mp4/mp2/aac+ID3", async () => {
     assert.ok(isMp3(MP3))
     assert.ok(!isMp3(M4A))
     assert.ok(!isMp3(MP4))
+    assert.ok(!isMp3(MP2), "MPEG Layer II dianggap mp3")
+    assert.ok(!isMp3(AAC_ID3), "AAC dengan tag ID3 dianggap mp3")
+  })
+
+  await test("halaman HTML besar (status 200) tidak dikirim sebagai video", async () => {
+    route("api/d/ytmp4", () => ok({ status: true, data: { dl: "https://dl.test/big.mp4" } }))
+    route("dl.test/big.mp4", () => ok(Buffer.alloc(300_000, 60), { "content-type": "text/html; charset=utf-8" }))
+    const { ctx, sent } = makeCtx("ytmp4", "https://youtu.be/dQw4w9WgXcQ")
+    await play.execute(ctx)
+    assert.equal(sent.filter((s) => s.video).length, 0)
+  })
+
+  await test("Ummy hanya punya MP4 tanpa audio → tetap coba SaveFrom", async () => {
+    route("api/d/ytmp3", () => ok({ status: false }))
+    route("api/d/ummy", () => ok({ status: true, data: { url: [{ ext: "mp4", url: "https://x.test/noaudio.mp4", no_audio: true }] } }))
+    route("api/d/savefrom", () => ok({ status: true, data: [{ type: "success", data: [{ meta: { title: "SF" }, url: [{ ext: "mp4", url: "https://rr2.googlevideo.com/ok.mp4" }] }] }] }))
+    route("googlevideo.com", () => ok(MP4, { "content-type": "video/mp4" }))
+    const { ctx, sent } = makeCtx("ytmp3", "kokoronashi")
+    await play.execute(ctx)
+    assert.ok(sent.find((s) => s.audio))
+    assert.ok(calls.some((u) => u.includes("api/d/savefrom")))
   })
 
   await test(".ytmp3 judul → siputzx mp3 → audio/mpeg", async () => {
@@ -222,6 +257,18 @@ async function main() {
     await play.execute(ctx)
     const a = sent.find((s) => s.audio)
     assert.ok(a && isMp3(a.audio))
+  })
+
+  await test("SaveFrom SSE: record terpotong di 2 chunk tetap terbaca", async () => {
+    const { Readable } = require("stream")
+    route("api/d/ytmp3", () => ok({ status: false }))
+    route("api/d/ummy", () => ok({ status: true, data: { url: [{ ext: "mp4", url: "https://conv.test/start", downloadable: true }] } }))
+    route("conv.test/start", () => ({ status: 302, data: "", headers: { location: "/wait?t=abc" } }))
+    route("conv.test/tasks/abc", () => ok(Readable.from([Buffer.from('data: {"status":"process'), Buffer.from('ing"}\ndata: {"downloadUrl":"https://conv.test/f'), Buffer.from('ile.mp4"}\n')])))
+    route("conv.test/file.mp4", () => ok(MP4, { "content-type": "video/mp4" }))
+    const { ctx, sent } = makeCtx("ytmp3", "kokoronashi")
+    await play.execute(ctx)
+    assert.ok(sent.find((s) => s.audio && isMp3(s.audio)))
   })
 
   await test(".ytmp4 → kirim video mp4", async () => {
@@ -269,6 +316,25 @@ async function main() {
     const a = sent.find((s) => s.audio)
     assert.ok(a && isMp3(a.audio))
     assert.match(replies.join("\n"), /GUMI/)
+  })
+
+  await test(".spotify host palsu tidak di-request (SSRF)", async () => {
+    route("/", () => ok("<title>x</title>", { "content-type": "text/html" }))
+    const { ctx } = makeCtx("spotify", "https://evil.test/open.spotify.com/track/1")
+    await spotify.execute(ctx)
+    assert.ok(!calls.some((u) => u.includes("evil.test")), "bot me-request host selain open.spotify.com")
+  })
+
+  console.log("\n📷 IG / FB")
+  const ig = require("../database/commands/instagram.js")
+  const fb = require("../database/commands/facebook.js")
+  await test(".ig / .fb menolak link non-resmi tanpa request apa pun", async () => {
+    for (const [cmd, mod, q] of [["ig", ig, "https://evil.test/instagram.com/p/x"], ["fb", fb, "http://169.254.169.254/latest"]]) {
+      const { ctx, replies } = makeCtx(cmd, q)
+      await mod.execute(ctx)
+      assert.match(replies[0], /tidak valid/)
+    }
+    assert.equal(calls.length, 0)
   })
 
   fs.rmSync(tmp, { recursive: true, force: true })

@@ -45,9 +45,11 @@ module.exports = {
     )
 
     // 2) Unduh (provider cadangan otomatis)
+    // Durasi belum diketahui (metadata gagal) → yt-dlp menolak video > 1 jam
+    // lewat --match-filter, dan ukuran file tetap dibatasi ±100 MB.
     let result
     try {
-      result = await downloadYoutube(link.url, { audio: !isVideo })
+      result = await downloadYoutube(link.url, { audio: !isVideo, maxDuration: MAX_DURATION_SEC })
     } catch (e) {
       console.error(`[PLAY] ${e.message}`)
       const errs = e.errors || []
