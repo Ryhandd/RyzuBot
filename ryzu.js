@@ -440,18 +440,31 @@ module.exports = async function ryzuHandler(ryzu, m) {
                             msg.message?.ephemeralMessage?.message?.viewOnceMessage?.message?.interactiveResponseMessage ||
                             msg.message?.ephemeralMessage?.message?.viewOnceMessageV2?.message?.interactiveResponseMessage;
     if (interactiveResp) {
-      if (interactiveResp.nativeFlowResponseMessage?.paramsJson) {
+      const nf = interactiveResp.nativeFlowResponseMessage
+      if (nf?.paramsJson) {
         try {
-          const params = JSON.parse(interactiveResp.nativeFlowResponseMessage.paramsJson);
-          if (params.id) {
-            rawText = params.id;
-          }
+          const params = JSON.parse(nf.paramsJson);
+          const id = params.id || params.selected_id || params.selectedId
+          if (id) rawText = String(id);
         } catch (e) {
           console.error("Failed to parse nativeFlowResponseMessage paramsJson:", e);
         }
       } else if (interactiveResp.singleSelectReply?.selectedRowId) {
         rawText = interactiveResp.singleSelectReply.selectedRowId;
       }
+      if (!rawText) rawText = String(interactiveResp.body?.text || "").trim()
+      console.log(`[MENU] Respon tombol: name=${nf?.name || "-"} params=${String(nf?.paramsJson || "").slice(0, 120)} → ${rawText || "(kosong)"}`)
+    }
+
+    // Tombol model lama (buttons/template): pakai id-nya, bukan teks labelnya
+    const legacyBtnId = _baseMsg?.buttonsResponseMessage?.selectedButtonId || _baseMsg?.templateButtonReplyMessage?.selectedId
+    if (legacyBtnId) rawText = String(legacyBtnId).trim()
+
+    // Klik tombol yang sampai sebagai teks label biasa ("Help", "Kontak Owner")
+    if (rawText && !/^[\\/!#.]/.test(rawText) && rawText.length <= 30) {
+      const quotedId = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId || interactiveResp?.contextInfo?.stanzaId
+      const byLabel = require("./lib/menuPicker").pickByLabel({ msgId: quotedId, chat: from, text: rawText })
+      if (byLabel) rawText = byLabel
     }
 
     // Vote polling tidak dipakai bot: abaikan

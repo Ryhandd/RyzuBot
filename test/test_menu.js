@@ -324,6 +324,27 @@ async function integration() {
   })
   assert.strictEqual(sock.relayed.length, 1, "tombol Pilih Menu terkirim")
   assert.ok(interactiveOf(sock.relayed[0]).body.text.includes("GAMES"), "kategori games")
+
+  let n = 0
+  const send = (message) => handler(full, { type: "notify", messages: [{
+    key: { id: "IN" + (++n), remoteJid: GROUP, participant: USER, fromMe: false },
+    pushName: "Tester", messageTimestamp: Math.floor(Date.now() / 1000), message
+  }] })
+  // Tombol Help/Kontak Owner (quick_reply) → id dijalankan
+  await send({ interactiveResponseMessage: { nativeFlowResponseMessage: { name: "quick_reply", paramsJson: JSON.stringify({ id: ".owner" }) } } })
+  assert.ok(sock.sent.some((x) => x.content.contacts), "Kontak Owner kirim kontak")
+  // Klik tombol yang sampai sebagai teks label → tetap jalan setelah .menu
+  await send({ conversation: ".menu" })
+  sock.sent.length = 0
+  await send({ conversation: "Help" })
+  assert.ok(sock.sent.some((x) => String(x.content.text || "").includes("PANDUAN")), "Help kirim panduan")
+  sock.sent.length = 0
+  await send({ conversation: "Kontak Owner" })
+  assert.ok(sock.sent.some((x) => x.content.contacts), "teks Kontak Owner kirim kontak")
+  // Tombol model lama
+  sock.sent.length = 0
+  await send({ buttonsResponseMessage: { selectedButtonId: ".help", selectedDisplayText: "Help" } })
+  assert.ok(sock.sent.some((x) => String(x.content.text || "").includes("PANDUAN")), "buttonsResponse pakai id")
   console.log("INTEGRATION_OK")
   process.exit(0)
 }
