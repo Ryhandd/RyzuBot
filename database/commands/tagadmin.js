@@ -1,7 +1,7 @@
 module.exports = {
     name: "tagadmin",
     alias: ["admins", "adminlist"],
-    execute: async ({ ryzu, from, reply, participants, groupMetadata, msg }) => {
+    execute: async ({ ryzu, from, reply, participants, groupMetadata, msg, sender: senderPn }) => {
         try {
             const metadata = groupMetadata || await ryzu.groupMetadata(from);
 
@@ -9,12 +9,15 @@ module.exports = {
                 .filter(v => v.admin !== null)
                 .map(v => v.id);
 
+            // participants[].id sudah berupa nomor HP (lihat ryzu.js); owner dari
+            // metadata bisa LID, jadi utamakan versi nomor HP-nya.
             const ownerJid =
-                metadata.owner ||
+                metadata.ownerPn || metadata.ownerJid ||
                 participants.find(v => v.admin === 'superadmin')?.id ||
+                metadata.owner ||
                 null;
 
-            const senderJid = msg.key.participant || msg.key.remoteJid;
+            const senderJid = senderPn || msg.key.participant || msg.key.remoteJid;
 
             const normalize = jid =>
                 jid ? jid.split(':')[0] : null;

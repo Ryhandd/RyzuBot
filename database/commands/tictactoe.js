@@ -1,17 +1,16 @@
 module.exports = {
     name: "tictactoe",
     alias: ["ttt", "ttc"],
-    execute: async ({ ryzu, from, sender, msg, mentionUser = [], reply, prefix, command }) => {
+    execute: async ({ ryzu, from, sender, msg, mentionUser = [], quotedUser, reply, prefix, command }) => {
         
         if (!ryzu.ttt) ryzu.ttt = {};
         if (!ryzu.ttt[from]) ryzu.ttt[from] = {};
 
-        if (!mentionUser || mentionUser.length === 0) return reply(`Tag lawan! Contoh: ${prefix + command} @tag`);
-        
-        let lawan = mentionUser;
-        
+        let lawan = mentionUser[0] || quotedUser;
+        if (!lawan) return reply(`Tag lawan! Contoh: ${prefix + command} @tag`);
+
         if (lawan === sender) return reply("Masa main sama diri sendiri?");
-        if (lawan === ryzu.user?.id) return reply("Bot nggak mau main, lagi sibuk!");
+        if (lawan.split('@')[0] === String(ryzu.user?.id || '').split(':')[0].split('@')[0]) return reply("Bot nggak mau main, lagi sibuk!");
 
         let activeRooms = Object.values(ryzu.ttt[from]);
         let isAlreadyPlaying = activeRooms.find(room => 
@@ -24,10 +23,10 @@ module.exports = {
         }
 
         let teks = `🎮 *TIC TAC TOE*\n\n`;
-        teks += `❌ @${sender.split('@')}\n`;
-        teks += `⭕ @${lawan.split('@')}\n\n`;
+        teks += `❌ @${sender.split('@')[0]}\n`;
+        teks += `⭕ @${lawan.split('@')[0]}\n\n`;
         teks += `⬜⬜⬜\n⬜⬜⬜\n⬜⬜⬜\n\n`;
-        teks += `Giliran: @${sender.split('@')}\n`;
+        teks += `Giliran: @${sender.split('@')[0]}\n`;
         teks += `Balas/Reply pesan ini dengan angka *1-9* untuk mengisi.`;
 
         let kirimSoal = await ryzu.sendMessage(from, { text: teks, mentions: [sender, lawan] }, { quoted: msg });
