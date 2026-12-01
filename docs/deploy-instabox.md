@@ -156,12 +156,13 @@ Kalau `git pull` menolak karena ada perubahan lokal:
 
 ```bash
 git status            # lihat file apa yang berubah
-git stash push -u -m sebelum-update   # simpan perubahan lokal (termasuk file baru)
-git stash list                       # pastikan stash 'sebelum-update' ada di stash@{0}
-git pull                             # lanjut hanya kalau pull berhasil
-git stash pop                        # kembalikan perubahan; selesaikan konflik dulu kalau ada
-npm install --omit=dev --no-audit --no-fund
-sudo systemctl restart ryzubot
+# simpan perubahan lokal (termasuk file baru), tarik update, kembalikan perubahan.
+# Rantai && berhenti di langkah pertama yang gagal.
+git stash push -u -m "sebelum-update-$(date +%s)" \
+  && git pull \
+  && git stash pop \
+  && npm install --omit=dev --no-audit --no-fund \
+  && sudo systemctl restart ryzubot
 ```
 
 ## 7. Perintah sehari-hari
