@@ -417,22 +417,100 @@ function getSubMenuText(sub, prefix) {
   return menus[sub] || null
 }
 
+// ─── MENU INTERAKTIF (POLLING + BALAS ANGKA) ────────────────────────────────
+const picker = require('../../lib/menuPicker')
+
+const MENU_IMAGE = process.env.MENU_IMAGE || 'https://files.catbox.moe/cz6tt0.jpg'
+const OWNER_LINK = 'https://wa.me/628971614687'
+
+const CATEGORIES = [
+  { key: 'all', label: '📜 Semua Menu' },
+  { key: 'rpg', label: '⚔️ RPG & Ekonomi' },
+  { key: 'games', label: '🎲 Games & Werewolf' },
+  { key: 'gacha', label: '🎰 Gacha' },
+  { key: 'media', label: '🎵 Media & Downloader' },
+  { key: 'tools', label: '🧰 Tools & AI' },
+  { key: 'sticker', label: '🧷 Sticker' },
+  { key: 'fun', label: '🎭 Fun & Random' },
+  { key: 'admin', label: '👥 Group Admin' }
+]
+
+// Maks 12 opsi per polling (batas WhatsApp)
+const GAMES = [
+  { cmd: 'tebakgambar', label: '🖼️ Tebak Gambar' },
+  { cmd: 'tebakgenshin', label: '✨ Tebak Genshin' },
+  { cmd: 'tebakcharanime', label: '🎌 Tebak Char Anime' },
+  { cmd: 'tebakheromlbb', label: '🛡️ Tebak Hero MLBB' },
+  { cmd: 'tekateki', label: '🤔 Teka-teki' },
+  { cmd: 'asahotak', label: '🧠 Asah Otak' },
+  { cmd: 'family100', label: '👨‍👩‍👧 Family 100' },
+  { cmd: 'math', label: '➗ Math' },
+  { cmd: 'chess', label: '♟️ Catur vs AI' },
+  { cmd: 'tictactoe', label: '⭕ Tic-Tac-Toe' },
+  { cmd: 'slot', label: '🎰 Slot' },
+  { cmd: 'ww', label: '🐺 Werewolf' }
+]
+
+const numbered = (list) => list.map((o, i) => ({ ...o, label: `${i + 1}. ${o.label}` }))
+
+// ─── THUMBNAIL KECIL (sekali unduh, disimpan di RAM) ────────────────────────
+// Foto bot dikirim sebagai preview kartu (externalAdReply), BUKAN pesan gambar,
+// jadi user tidak perlu tap-download foto setiap kali ketik .menu.
+let thumbCache = null
+let thumbFailedAt = 0
+async function getThumb() {
+  if (thumbCache) return thumbCache
+  if (process.env.SMOKE_TEST) return null
+  if (Date.now() - thumbFailedAt < 10 * 60 * 1000) return null
+  try {
+    const axios = require('axios')
+    const res = await axios.get(MENU_IMAGE, { responseType: 'arraybuffer', timeout: 8000 })
+    let buf = Buffer.from(res.data)
+    try {
+      // Kecilkan supaya pesan tetap ringan (~20-40 KB)
+      const sharp = require('sharp')
+      buf = await sharp(buf).resize({ width: 480, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer()
+    } catch (_) { /* sharp tidak ada → pakai apa adanya kalau tidak terlalu besar */ }
+    if (buf.length > 150 * 1024) throw new Error(`thumbnail terlalu besar (${buf.length} B)`)
+    thumbCache = buf
+    return buf
+  } catch (e) {
+    thumbFailedAt = Date.now()
+    console.error('[MENU] Gagal ambil thumbnail:', e.message)
+    return null
+  }
+}
+
+async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
+  const text = getSubMenuText(sub, prefix)
+  if (!text) return false
+  await reply(text)
+  if (sub === 'games') {
+    await picker.sendPoll(ryzu, from, {
+      name: '🎮 Mau main apa? (pilih satu)',
+      options: numbered(GAMES).map((g) => ({ label: g.label, cmd: `${prefix}${g.cmd}` }))
+    }, { quoted: msg }).catch((e) => console.error('[MENU] Gagal kirim polling games:', e.message))
+  }
+  return true
+}
+
 const menuModule = {
   name: 'menu',
   alias: [], // 'help' sudah dipakai help.js
   getSubMenuText,
-  execute: async ({ ryzu, from, msg, reply, pushname, prefix, sender, funcs, args, isGroup }) => {
+  CATEGORIES,
+  GAMES,
+  execute: async ({ ryzu, from, msg, reply, pushname, prefix, sender, funcs, args }) => {
     funcs.checkUser(sender)
     const sub = args.length ? args.shift().toLowerCase() : ''
 
-    // ─── TAMPILKAN SUB MENU BERDASARKAN KATEGORI ────────────────────────────
+    // ─── SUB MENU (.menu games, vote polling, atau balas angka) ─────────────
     if (sub) {
-      const text = getSubMenuText(sub, prefix)
-      if (text) return reply(text)
+      const byNumber = /^\d+$/.test(sub) ? CATEGORIES[Number(sub) - 1]?.key : null
+      if (await sendSubMenu({ ryzu, from, msg, prefix, sub: byNumber || sub, reply })) return
     }
 
     // ─── DATA USER & BOT ────────────────────────────────────────────────────
-    const moment = require('moment-timezone')
     const user = global.rpg[sender] || {}
     const tanggal = moment().tz('Asia/Jakarta').format('DD MMMM YYYY')
     const waktu = moment().tz('Asia/Jakarta').format('HH:mm:ss')
@@ -442,7 +520,7 @@ const menuModule = {
     const maxLimit = 10
     const uptimeStr = funcs.runtime(process.uptime())
 
-    // ─── BODY TEKS MENU (Ciri Khas Bot Tanpa Emoji Robot) ───────────────────
+    const cats = numbered(CATEGORIES)
     const menuText =
 `Hi @${sender.split('@')[0]}
 
@@ -464,42 +542,33 @@ const menuModule = {
 ╚══════════════
 
 ┌  ◦ *DAFTAR MENU*
-│  ◦ ${prefix}menu all
-│  ◦ ${prefix}menu rpg
-│  ◦ ${prefix}menu games
-│  ◦ ${prefix}menu gacha
-│  ◦ ${prefix}menu media
-│  ◦ ${prefix}menu tools
-│  ◦ ${prefix}menu sticker
-│  ◦ ${prefix}menu fun
-└  ◦ ${prefix}menu admin 
+${cats.map((c, i) => `${i === cats.length - 1 ? '└' : '│'}  ${c.label}`).join('\n')}
 
-*Note:* Ketik ${prefix}menu <category> untuk melihat menu spesifik
-Contoh: ${prefix}menu tools`
+👇 *Pilih lewat polling di bawah*,
+atau *balas pesan ini* dengan angkanya (contoh: 3).
+Bisa juga ketik ${prefix}menu <kategori>, misal ${prefix}menu games`
 
-    // BACA SETTING: Set ke true untuk mengirim gambar + caption teks menu.
-    // Set ke false untuk mengirim menu teks murni (tanpa gambar sama sekali, sangat hemat penyimpanan).
-    const sendAsImage = true 
+    const options = cats.map((c) => ({ label: c.label, cmd: `${prefix}menu ${c.key}` }))
 
     try {
-      if (sendAsImage) {
-        // Mengirim gambar biasa dengan teks menu sebagai caption (Bypass filter spam centang 1)
-        await ryzu.sendMessage(from, {
-          image: { url: 'https://files.catbox.moe/cz6tt0.jpg' },
-          caption: menuText,
-          contextInfo: {
-            mentionedJid: [sender]
-          }
-        }, { quoted: msg })
-      } else {
-        // Mengirim teks murni (Sangat hemat penyimpanan dan super ringan)
-        await ryzu.sendMessage(from, {
-          text: menuText,
-          contextInfo: {
-            mentionedJid: [sender]
-          }
-        }, { quoted: msg })
+      const thumb = await getThumb()
+      const externalAdReply = {
+        title: 'RyzuBot',
+        body: `Halo ${nama}! Pilih menu di bawah 👇`,
+        mediaType: 1,
+        thumbnailUrl: MENU_IMAGE,
+        renderLargerThumbnail: true,
+        sourceUrl: OWNER_LINK
       }
+      if (thumb) externalAdReply.thumbnail = thumb
+
+      const card = await ryzu.sendMessage(from, {
+        text: menuText,
+        contextInfo: { mentionedJid: [sender], externalAdReply }
+      }, { quoted: msg })
+      if (card?.key?.id) picker.register(card.key.id, { options })
+
+      await picker.sendPoll(ryzu, from, { name: '📋 Lihat menu: pilih kategori', options })
     } catch (e) {
       console.error('[MENU ERROR]', e.message)
       return reply(`❌ Error: ${e.message}`)

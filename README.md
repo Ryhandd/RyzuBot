@@ -48,6 +48,8 @@ Saat pertama jalan:
 
 Setelah tersambung, kirim `.menu` ke nomor bot.
 
+`.menu` mengirim kartu info (foto bot tampil sebagai preview, tidak perlu di-download) plus **polling** daftar kategori. User cukup pilih di polling, atau balas (reply) pesan menu dengan angkanya. Pilih *Games* → muncul polling lagi untuk memilih game yang mau dimainkan. `.menu games`, `.menu 3`, dst. tetap bisa diketik manual. Foto kartu bisa diganti lewat env `MENU_IMAGE` (URL gambar).
+
 Kalau `LOGIN_METHOD` kosong dan terminal interaktif, bot menanyakan mau pakai
 QR atau pairing.
 

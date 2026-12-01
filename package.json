@@ -6,7 +6,8 @@
     "scripts": {
         "start": "node index.js",
         "reset": "node reset_sesi.js",
-        "test": "node test/smoke_commands.js && node test/test_downloaders.js",
+        "test": "node test/smoke_commands.js && node test/test_downloaders.js && node test/test_menu.js",
+        "test:menu": "node test/test_menu.js",
         "test:smoke": "node test/smoke_commands.js",
         "test:dl": "node test/test_downloaders.js",
         "test:sa": "node test/test_audiosticker.js",
