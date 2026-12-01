@@ -14,6 +14,10 @@ const chessHandler = require("./lib/chess/handler.js")
 const { aiChat, cleanAiText } = require("./lib/ai.js")
 const { db, initDB } = require("./lib/db.js")
 const { connect, User } = require("./lib/mongo")
+const { logger } = require("./lib/logger")
+const logCmd = logger("CMD")
+const logDb = logger("DB")
+const logBoot = logger("BOOT")
 
 const { downloadContentFromMessage, jidDecode } = require("@whiskeysockets/baileys")
 
@@ -51,6 +55,14 @@ const decodeJid = (jid) => {
   return jid
 }
 
+// true kalau userRPG.json rusak DAN gagal dicadangkan: jangan timpa file
+// aslinya sampai owner memperbaikinya, supaya data lama masih bisa dipulihkan.
+let localWriteBlocked = false
+const writeLocalRPG = () => {
+  if (localWriteBlocked) return
+  fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2))
+}
+
 const funcs = {
   saveRPG: async (userId) => {
     try {
@@ -64,10 +76,10 @@ const funcs = {
           }
         }
       }
-      fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2))
+      writeLocalRPG()
     } catch (e) {
-      console.error("saveRPG error:", e.message)
-      try { fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2)) } catch (_) {}
+      logDb.throttle("error", "saveRPG", 60 * 1000, `saveRPG gagal (user=${userId || "semua"}), simpan ke JSON lokal:`, e.message)
+      try { writeLocalRPG() } catch (_) {}
     }
   },
 
@@ -156,8 +168,10 @@ const funcs = {
 const commands = new Map()
 const cmdFolder = path.join(__dirname, "database", "commands")
 
+const failedCommands = []
 const readCommands = async () => {
   commands.clear()
+  failedCommands.length = 0
   if (!fs.existsSync(cmdFolder)) fs.mkdirSync(cmdFolder, { recursive: true })
   const files = fs.readdirSync(cmdFolder).filter((f) => f.endsWith(".js"))
   console.log("📂 Files:", files)
@@ -171,13 +185,17 @@ const readCommands = async () => {
         commands.set(cmd.name, cmd)
         console.log(`✅ Loaded: ${cmd.name}`)
       } else {
-        console.log(`⚠️ ${file} tidak punya property 'name'`)
+        logBoot.warn(`${file} dilewati: tidak punya 'name' atau 'execute'`)
       }
     } catch (e) {
-      console.log(`❌ Gagal load ${file}:`, e.message)
+      // Command yang gagal di-load = command itu diam saja saat dipanggil.
+      // Tampilkan stack supaya baris penyebabnya kelihatan.
+      failedCommands.push(file)
+      logBoot.error(`Gagal load command ${file}:`, e)
     }
   }
   console.log(`🔥 Total commands: ${commands.size}`)
+  if (failedCommands.length) logBoot.warn(`${failedCommands.length} command gagal di-load: ${failedCommands.join(", ")}`)
 }
 
 async function init() {
@@ -188,7 +206,8 @@ async function init() {
   }
 
   try {
-    await connect()
+    const ok = await connect()
+    if (!ok) throw new Error("MongoDB tidak tersambung (lihat log [MONGO] di atas)")
     const users = await User.find({})
     for (const u of users) {
       if (u._id !== "__sesi__") global.rpg[u._id] = u.data
@@ -203,15 +222,32 @@ async function init() {
       } catch (_) {}
     }
   } catch (e) {
-    console.error("MongoDB gagal, fallback ke JSON:", e.message)
+    logBoot.warn(`Data user dimuat dari JSON lokal, bukan MongoDB: ${e.message}`)
     if (fs.existsSync(dbPath)) {
-      global.rpg = JSON.parse(fs.readFileSync(dbPath))
+      try {
+        global.rpg = JSON.parse(fs.readFileSync(dbPath))
+        logBoot.info(`Loaded ${Object.keys(global.rpg).length} users dari ${dbPath}`)
+      } catch (err) {
+        // Amankan file asli dulu supaya tidak tertimpa data kosong saat saveRPG.
+        const backup = `${dbPath}.corrupt-${Date.now()}`
+        try {
+          fs.copyFileSync(dbPath, backup)
+          logBoot.error(`${dbPath} rusak/tidak bisa dibaca, salinan disimpan di ${backup}, mulai dengan data kosong:`, err.message)
+        } catch (copyErr) {
+          localWriteBlocked = true
+          logBoot.error(
+            `${dbPath} rusak dan gagal dicadangkan (${copyErr.message}). ` +
+            "File TIDAK akan ditimpa; data RPG baru hanya tersimpan di MongoDB sampai file diperbaiki:",
+            err.message
+          )
+        }
+      }
     }
   }
   await readCommands()
 }
 
-init()
+init().catch((e) => logBoot.error("Inisialisasi handler gagal:", e))
 
 const shimiFastReply = {
   oy: "apa bestiee??🥰", oyy: "apa bestiee??🥰",
@@ -235,7 +271,25 @@ const lidToNumber = new Map()
 const ownerJidCache = new Set()
 const ownerNumbers = ownerContacts.map(v => v.trim().replace(/[^0-9]/g, ""))
 
+// Kirim error ke owner via WA, maksimal 1x per 10 menit per jenis error
+// supaya error berulang tidak membanjiri chat owner (dan memicu spam-check WA).
+const ownerNotified = new Map()
+let ownerSock = null
+function notifyOwner(text, key) {
+  const to = ownerContacts[0]
+  if (!to || !ownerSock || process.env.NOTIFY_OWNER_ERRORS === "false") return
+  const jid = to.includes("@") ? to : to.replace(/[^0-9]/g, "") + "@s.whatsapp.net"
+  const now = Date.now()
+  if (now - (ownerNotified.get(key) || 0) < 10 * 60 * 1000) return
+  ownerNotified.set(key, now)
+  if (ownerNotified.size > 200) {
+    for (const [k, t] of ownerNotified) if (now - t >= 10 * 60 * 1000) ownerNotified.delete(k)
+  }
+  ownerSock.sendMessage(jid, { text }).catch((e) => logCmd.warn("Gagal kirim notifikasi error ke owner:", e.message))
+}
+
 module.exports = async function ryzuHandler(ryzu, m) {
+  ownerSock = ryzu
   try {
     const msg = m.messages[0]
     if (!msg || !msg.message) return
@@ -402,7 +456,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
           }
         }
       } catch (e) {
-        console.error('[POLL VOTE ERROR]', e)
+        logCmd.error(`Poll vote gagal (chat=${from}):`, e)
         await ryzu.sendMessage(from, { text: `❌ Poll error: ${e.message}` }, { quoted: msg })
       }
       return
@@ -419,11 +473,12 @@ module.exports = async function ryzuHandler(ryzu, m) {
         }
         return await ryzu.sendMessage(from, content, { quoted: msg, ...options })
       } catch (err) {
-        console.warn(`[Baileys sendMsg] Warning sending quoted msg (${err.message}). Retrying unquoted...`)
+        logCmd.throttle("warn", "send-quoted", 60 * 1000, `Kirim balasan ber-quote gagal (${err.message}), coba tanpa quote`)
         try {
           return await ryzu.sendMessage(from, content, options)
         } catch (err2) {
-          console.error(`[Baileys sendMsg Error]`, err2.message)
+          // Dulu hanya message singkat: sekarang jelas ke chat mana & kenapa.
+          logCmd.error(`Gagal kirim pesan ke ${from}:`, err2.message)
         }
       }
     }
@@ -816,23 +871,30 @@ module.exports = async function ryzuHandler(ryzu, m) {
         axios, exec, user, isPremium
       }
 
+      const startedAt = Date.now()
+      logCmd.debug(`.${commandName} oleh ${senderId} di ${from}`)
       try {
         await cmd.execute(ctx)
         user.exp += 10
         funcs.cekLevel(senderId)
         funcs.saveRPG(senderId).catch(() => {})
       } catch (err) {
-        console.error(`Error di command ${commandName}:`, err)
-        reply(`❌ Error: ${err.message}`)
+        // ID pendek supaya laporan user ("error E7K2") bisa dicocokkan ke log.
+        const errId = Math.random().toString(36).slice(2, 6).toUpperCase()
+        logCmd.error(
+          `#${errId} .${commandName} gagal | user=${senderId} chat=${from} args="${String(q || "").slice(0, 80)}"`,
+          err
+        )
+        reply(`❌ Error: ${err?.message || err}\n_Kode: ${errId}_`)
+        notifyOwner(`⚠️ *COMMAND ERROR* #${errId}\n.${commandName}: ${err?.message || err}`, `cmd:${commandName}`)
+      } finally {
+        const took = Date.now() - startedAt
+        if (took > 30000) logCmd.warn(`.${commandName} lambat: ${Math.round(took / 1000)} detik`)
       }
     }
 
   } catch (e) {
-    console.error("Error in main handler:", e)
-    if (ownerContacts[0]) {
-      try {
-        await ryzu.sendMessage(ownerContacts[0], { text: `⚠️ *BOT ERROR*\n\n${e.message}` })
-      } catch (_) {}
-    }
+    logCmd.error(`Handler utama crash (chat=${m?.messages?.[0]?.key?.remoteJid}):`, e)
+    notifyOwner(`⚠️ *BOT ERROR*\n\n${e.message}`, `main:${e.message}`)
   }
 }
