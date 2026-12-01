@@ -308,6 +308,9 @@ const QUICK = {
   'chess <elo>': { run: 'chess 1000', note: 'ELO 1000' }
 }
 
+// Perintah yang menghapus data: dari tombol hanya tampilkan cara pakai, tidak langsung jalan
+const CONFIRM = new Set(['unregister', 'ww reset'])
+
 /** "addmoney / setmoney @tag <jumlah>" → ["addmoney @tag <jumlah>", "setmoney @tag <jumlah>"]:
  *  isian di bentuk terakhir juga berlaku untuk alias sebelumnya yang polos. */
 function expandParts(cmd) {
@@ -330,7 +333,7 @@ function buildPickerSections(key, prefix) {
         const parsed = parseCommand(part)
         const { name } = parsed
         // Perintah khusus owner tidak dijalankan langsung dari tombol
-        const needsArgs = parsed.needsArgs || /owner/i.test(title)
+        const needsArgs = parsed.needsArgs || /owner/i.test(title) || CONFIRM.has(name)
         const quick = QUICK[part]
         const id = quick ? `${prefix}${quick.run}` : needsArgs ? `${prefix}menu cara ${part}` : `${prefix}${part}`
         if (seen.has(id)) continue

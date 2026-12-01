@@ -171,6 +171,8 @@ async function main() {
     assert.ok(byTitle[".addexp"].startsWith(".menu cara addexp "))
     assert.ok(byTitle[".addlevel"].startsWith(".menu cara addlevel "))
     assert.ok(byTitle[".listpremium"].startsWith(".menu cara "))
+    const rpg = Object.fromEntries(menu.buildPickerSections("rpg", ".").flatMap((sec) => sec.rows).map((r) => [r.title, r.id]))
+    assert.strictEqual(rpg[".unregister"], ".menu cara unregister", "hapus akun tidak boleh jalan dari satu ketukan")
     const c = ctx(makeSock(), { args: ["cara", "addmoney", "@tag", "<jumlah>"] })
     await menu.execute(c)
     assert.ok(c.replies[0].includes("Ketik: .addmoney @tag <jumlah>"), c.replies[0])
