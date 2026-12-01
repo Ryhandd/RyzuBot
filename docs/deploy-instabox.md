@@ -213,6 +213,8 @@ Panduan lengkap: [`uptime-robot.md`](uptime-robot.md).
 | Installer: `.env masih berisi placeholder` | Isi `.env` dulu (langkah 3) |
 | Installer: `sudo butuh password` | Jalankan `sudo -v`, lalu ulangi installer |
 | Log: `Instance lain masih hidup` | Ada proses bot lain (mis. `npm start` manual di terminal) memakai sesi yang sama. Matikan proses itu. Kalau yakin tidak ada, tunggu 3 menit atau set `FORCE_TAKEOVER=true` sekali |
+| Log: `dipakai instance lain (440)` | Ada bot lain dengan sesi yang sama (mis. `npm start` manual, PM2, atau bot di PC). Cek `pgrep -af index.js` dan `pm2 ls`, matikan yang lain. Bot menunggu sendiri (30 detik sampai 10 menit) lalu mencoba lagi |
+| `.ytmp3` / `.play` error "Sign in to confirm you're not a bot" | YouTube memblokir IP VPS. Pasang `cookies.txt` dan deno, lihat bagian YouTube di [README](../README.md) |
 | Log: `connection closed` berulang, `401` / `405` | Sesi tidak valid / logout dari HP. Lakukan reset sesi (langkah 7) |
 | Log: `Gagal meminta kode pairing` | `BOT_NUMBER` salah format (harus `628...`, tanpa `+`/spasi), atau terlalu sering minta kode. Tunggu beberapa menit lalu restart |
 | `/healthz` menjawab `FAIL` | Proses hidup tapi WhatsApp putus. Lihat log |

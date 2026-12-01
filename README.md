@@ -6,13 +6,14 @@ Bot WhatsApp multi-fungsi berbasis [Baileys](https://github.com/WhiskeySockets/B
 **Fitur utama**
 
 - 🎵 **Downloader**: YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd
-- 🧷 **Sticker**: gambar/video ke sticker, meme, quote card, brat, audio sticker (`.sa`)
+- 🧷 **Sticker**: gambar/video ke sticker, meme, quote card, brat, audio sticker (`.sa`, gambar/video + audio maks 25 detik, lebih panjang dipotong otomatis)
 - 🤖 **AI**: tanya jawab, chatbot Shimi/Simi, buat gambar, perjelas foto, text-to-speech
 - 🎲 **Game**: tebak-tebakan, tic-tac-toe, suit, family100, catur vs AI, Werewolf multiplayer
 - ⚔️ **RPG & Ekonomi**: adventure, mining, fishing, crafting, toko, investasi, gacha, leaderboard
 - 👥 **Admin grup**: kick, add, promote/demote, tagall, hidetag, hapus pesan
 - 💾 **Sesi di MongoDB**: sesi WhatsApp dicadangkan otomatis, jadi pindah server tidak perlu pairing ulang
 - 🩺 **Health check**: endpoint `/healthz` untuk monitor uptime
+- 🛡️ **Anti dobel instance**: kalau sesi dipakai bot lain (kode `440`), bot menunggu makin lama, bukan reconnect terus-terusan
 
 📋 **Daftar semua command: [`docs/COMMANDS.md`](docs/COMMANDS.md)**
 ☁️ **Deploy ke InstaBox: [`docs/deploy-instabox.md`](docs/deploy-instabox.md)**
@@ -23,6 +24,7 @@ Bot WhatsApp multi-fungsi berbasis [Baileys](https://github.com/WhiskeySockets/B
 
 - Node.js 18 atau lebih baru (disarankan 22)
 - FFmpeg (untuk sticker, audio, video)
+- yt-dlp (diunduh otomatis ke `./bin`), plus **deno** dan `cookies.txt` kalau YouTube minta login di VPS (lihat bagian YouTube di bawah)
 - MongoDB (disarankan [MongoDB Atlas](https://www.mongodb.com/atlas) gratis)
 - Nomor WhatsApp untuk bot
 
@@ -132,6 +134,7 @@ YTDLP_PATH=          # pakai binary yt-dlp sendiri
 YTDLP_COOKIES=       # path cookies.txt (default: ./cookies.txt di folder bot, dipakai otomatis bila ada)
 YTDLP_PROXY=         # opsional, mis. socks5://user:pass@host:1080 (proxy residensial)
 YTDLP_AUTO_DOWNLOAD= # isi 0 untuk mematikan unduh otomatis
+YTDLP_DISABLE=       # isi 1 untuk mematikan yt-dlp sama sekali
 ```
 
 ### YouTube error "Sign in to confirm you're not a bot"
@@ -169,8 +172,12 @@ Cookies biasanya **kedaluwarsa ±2 minggu** atau saat akun logout. Kalau error m
 - Kalau folder sesi hilang (pindah server, redeploy), bot memulihkannya dari MongoDB saat start.
 - Reset total (logout/ganti nomor): **matikan bot dulu**, jalankan `npm run reset`
   (pastikan sesi MongoDB ikut terhapus), lalu start ulang dan pairing lagi.
-- Bot mencatat instance yang aktif di MongoDB supaya dua proses tidak memakai sesi
-  yang sama bersamaan (penyebab umum logout `401`/`405`).
+- **Hanya satu bot boleh jalan per nomor.** Bot mencatat instance aktif di MongoDB
+  supaya dua proses tidak memakai sesi yang sama (penyebab umum logout `401`/`405`).
+- Kalau log menampilkan `Sesi WhatsApp ini dipakai instance lain (440)`, ada bot lain
+  yang memakai sesi ini. Bot menunggu 30 detik, lalu makin lama sampai maks 10 menit.
+  Cari dan matikan instance lainnya: `sudo systemctl status ryzubot`, `pgrep -af index.js`,
+  `pm2 ls`, atau bot di PC/hosting lain.
 
 ## Struktur folder
 
