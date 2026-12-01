@@ -10,6 +10,7 @@ const {
   makeWASocket,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   DisconnectReason,
   delay,
   makeCacheableSignalKeyStore
@@ -33,6 +34,13 @@ const question = (text) => {
 
 let askedNumber = false
 const SESI_DIR = "./RyzuSesi"
+// Dipakai hanya kalau versi terbaru tidak bisa diambil. Perbarui berkala.
+const WA_FALLBACK_VERSION = [2, 3000, 1056715197]
+// Jumlah 405 berturut-turut; direset saat koneksi berhasil terbuka.
+let consecutive405 = 0
+// Metode login & nomor pairing bertahan lintas reconnect.
+let loginMethod = ""
+let pairingNumber = null
 
 // ── STATUS GLOBAL UNTUK KEEP-ALIVE ──
 let botConnected = false
@@ -418,13 +426,29 @@ async function connectToWhatsApp() {
     debouncedBackupSesi()
   }
 
-  let version
+  // Versi WhatsApp Web yang usang ditolak server WA dengan kode 405.
+  // Urutan: versi WA Web terbaru -> versi dari repo Baileys -> fallback statis.
+  // Catatan: fetchLatestBaileysVersion() TIDAK melempar error saat gagal,
+  // ia diam-diam mengembalikan versi bawaan paket (bisa sangat lama).
+  let version = null
+  let versionSource = ""
   try {
-    const v = await fetchLatestBaileysVersion()
-    version = v.version
-  } catch (_) {
-    version = [2, 3000, 1015901307]
+    if (typeof fetchLatestWaWebVersion === "function") {
+      const v = await fetchLatestWaWebVersion({ timeout: 10000 })
+      if (v?.isLatest && Array.isArray(v.version)) { version = v.version; versionSource = "web.whatsapp.com" }
+    }
+  } catch (_) {}
+  if (!version) {
+    try {
+      const v = await fetchLatestBaileysVersion()
+      if (v?.isLatest && Array.isArray(v.version)) { version = v.version; versionSource = "repo Baileys" }
+    } catch (_) {}
   }
+  if (!version) {
+    version = WA_FALLBACK_VERSION
+    versionSource = "fallback statis (gagal ambil versi terbaru, cek DNS/internet)"
+  }
+  console.log(chalk.gray(`[WA] versi ${version.join(".")} dari ${versionSource}`))
 
   global.groupCache = global.groupCache || new Map()
 
@@ -533,15 +557,27 @@ async function connectToWhatsApp() {
         process.exit(1)
       }
       
-      console.log(chalk.yellow(`\nMeminta kode pairing untuk nomor: ${chalk.green(phoneNumber)}...`))
-      await delay(2000)
-      try {
-        const code = await ryzu.requestPairingCode(phoneNumber)
-        console.log(`\n ${chalk.yellow("KODE PAIRING ANDA:")} ${chalk.cyan.bold(code)} \n`)
-        console.log(chalk.yellow("Masukkan kode ini di WhatsApp > Perangkat Tertaut > Tautkan dengan nomor telepon\n"))
-      } catch (err) {
-        console.error(chalk.red("Gagal meminta kode pairing:"), err.message)
-      }
+      // Kode diminta saat socket siap (event qr pertama), bukan setelah delay
+      // tetap. Disimpan di level modul supaya tiap reconnect memintanya lagi.
+      pairingNumber = phoneNumber
+      loginMethod = "pairing"
+    } else {
+      loginMethod = method
+    }
+  }
+  if (!isRegistered && loginMethod) currentMethod = loginMethod
+
+  let pairingRequested = false
+  const requestPairing = async () => {
+    if (pairingRequested || !pairingNumber || ryzu.authState?.creds?.registered) return
+    pairingRequested = true
+    console.log(chalk.yellow(`\nMeminta kode pairing untuk nomor: ${chalk.green(pairingNumber)}...`))
+    try {
+      const code = await ryzu.requestPairingCode(pairingNumber)
+      console.log(`\n ${chalk.yellow("KODE PAIRING ANDA:")} ${chalk.cyan.bold(code)} \n`)
+      console.log(chalk.yellow("Masukkan kode ini di WhatsApp > Perangkat Tertaut > Tautkan dengan nomor telepon\n"))
+    } catch (err) {
+      console.error(chalk.red("Gagal meminta kode pairing:"), err.message)
     }
   }
 
@@ -554,7 +590,9 @@ async function connectToWhatsApp() {
   ryzu.ev.on("connection.update", (update) => {
     const { connection, lastDisconnect, qr } = update
 
-    if (qr && currentMethod !== "pairing") {
+    if (qr && currentMethod === "pairing") {
+      requestPairing()
+    } else if (qr) {
       console.log(chalk.yellow("\n⚠️ Scan QR Code berikut untuk login:"))
       qrcode.generate(qr, { small: true })
     }
@@ -562,6 +600,7 @@ async function connectToWhatsApp() {
     if (connection === "open") {
       askedNumber = true
       botConnected = true
+      consecutive405 = 0
       if (reconnectCount > 0) console.log(chalk.gray(`[HEALTH] reconnected (#${reconnectCount})`))
       // Simpan nomor yang benar-benar tersambung, dipakai untuk watermark stiker.
       global.BOT_JID_NUMBER = ryzu.user?.id?.split(":")[0] || null
@@ -588,11 +627,22 @@ async function connectToWhatsApp() {
         askedNumber = false
         setTimeout(() => connectToWhatsApp(), 3000)
       } else if (statusCode === 405) {
-        console.log(chalk.red("❌ Sesi rusak. Menghapus sesi dan pairing ulang..."))
-        hapusSesi()
-        hapusSesiMongo()
-        askedNumber = false
-        setTimeout(() => connectToWhatsApp(), 3000)
+        // 405 = server WA menolak handshake (biasanya versi WA Web usang atau
+        // jaringan/IP). Ini BUKAN tanda sesi rusak: jangan hapus sesi, karena
+        // itu memaksa pairing ulang dan tetap gagal kalau penyebabnya versi.
+        consecutive405++
+        const wait = Math.min(5000 * 2 ** (consecutive405 - 1), 5 * 60 * 1000)
+        console.log(chalk.red(
+          `❌ WhatsApp menolak koneksi (405) #${consecutive405}. Sesi TIDAK dihapus. ` +
+          `Coba lagi dalam ${Math.round(wait / 1000)} detik...`
+        ))
+        if (consecutive405 === 3) {
+          console.log(chalk.yellow(
+            "   Kalau terus 405: cek baris [WA] versi di atas (harus dari web.whatsapp.com), " +
+            "update Baileys, atau set RESET_SESSION=true untuk pairing ulang manual."
+          ))
+        }
+        setTimeout(() => connectToWhatsApp(), wait)
       } else if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
         console.log(chalk.yellow("🔄 Memulihkan koneksi WhatsApp (Code 515)..."))
         setTimeout(() => connectToWhatsApp(), 1000)
