@@ -88,7 +88,7 @@ module.exports = {
 
             const tgl = new Date(tUser.premiumTime).toLocaleString('id-ID');
             return reply(
-                `✅ Durasi premium @${target.split('@')} bertambah ${hari} hari\n` +
+                `✅ Durasi premium @${target.split('@')[0]} bertambah ${hari} hari\n` +
                 `Berakhir: ${tgl}`
             );
         }

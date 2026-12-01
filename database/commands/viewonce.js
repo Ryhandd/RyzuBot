@@ -1,7 +1,7 @@
 module.exports = {
     name: "retrieve",
     alias: ["q", "viewonce"],
-    execute: async ({ ryzu, from, msg, reply, funcs }) => {
+    execute: async ({ ryzu, from, msg, reply, funcs, quotedUser }) => {
         // 1. Ambil contextInfo dari pesan yang di-reply
         const contextInfo = msg.message.extendedTextMessage?.contextInfo;
         const rawQuoted = contextInfo?.quotedMessage;
@@ -38,7 +38,7 @@ module.exports = {
             const buffer = await funcs.downloadMedia(mediaObject, type);
 
             // 4. Ambil JID pengirim asli (Biar gak error di PC/Grup)
-            const senderP = contextInfo.participant || contextInfo.remoteJid;
+            const senderP = quotedUser || contextInfo.participant || contextInfo.remoteJid;
 
             // 5. Kirim Media
             if (isImage) {

@@ -596,6 +596,18 @@ async function connectToWhatsApp() {
     }
   }
 
+  // Kumpulkan pemetaan LID -> nomor HP dari kontak & event Baileys, supaya
+  // tag/pengirim bisa dibaca sebagai nomor asli (lihat lib/jid.js).
+  const jidUtil = require("./lib/jid")
+  ryzu.ev.on("contacts.upsert", (c) => jidUtil.learnFromContacts(c))
+  ryzu.ev.on("contacts.update", (c) => jidUtil.learnFromContacts(c))
+  ryzu.ev.on("groups.upsert", (groups) => {
+    for (const g of groups || []) jidUtil.learnFromParticipants(g.participants)
+  })
+  ryzu.ev.on("lid-mapping.update", (u) => {
+    for (const m of [].concat(u || [])) jidUtil.remember(m?.lid, m?.pn)
+  })
+
   ryzu.ev.on("creds.update", async () => {
     await saveCreds()
     await backupSesi()

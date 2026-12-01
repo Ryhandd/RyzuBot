@@ -15,6 +15,7 @@ const { aiChat, cleanAiText } = require("./lib/ai.js")
 const { db, initDB } = require("./lib/db.js")
 const { connect, User } = require("./lib/mongo")
 const { logger } = require("./lib/logger")
+const jidUtil = require("./lib/jid")
 const logCmd = logger("CMD")
 const logDb = logger("DB")
 const logBoot = logger("BOOT")
@@ -81,6 +82,34 @@ const funcs = {
       logDb.throttle("error", "saveRPG", 60 * 1000, `saveRPG gagal (user=${userId || "semua"}), simpan ke JSON lokal:`, e.message)
       try { writeLocalRPG() } catch (_) {}
     }
+  },
+
+  // Pindahkan data RPG yang tersimpan dengan kunci LID (@lid) ke kunci nomor HP.
+  // Tanpa argumen: migrasi semua LID yang pemetaannya sudah diketahui.
+  migrateLidUsers: (lidJid, pnJid) => {
+    let moved
+    if (lidJid && pnJid) {
+      moved = jidUtil.migrateUserData(global.rpg, lidJid, pnJid) ? [[lidJid, pnJid]] : []
+    } else {
+      moved = jidUtil.migrateAll(global.rpg)
+    }
+    if (!moved.length) return moved
+    for (const [lid, pn] of moved) logDb.info(`Data user ${lid} dipindah ke ${pn}`)
+    ;(async () => {
+      try {
+        const mongoose = require("mongoose")
+        if (mongoose.connection.readyState === 1) {
+          for (const [lid, pn] of moved) {
+            await User.findByIdAndUpdate(pn, { _id: pn, data: global.rpg[pn] }, { upsert: true })
+            await User.deleteOne({ _id: lid })
+          }
+        }
+        writeLocalRPG()
+      } catch (e) {
+        logDb.warn("Migrasi LID -> nomor HP gagal disimpan:", e.message)
+      }
+    })()
+    return moved
   },
 
   runtime: (s) => {
@@ -266,8 +295,7 @@ const simiFastReply = {
 
 const cooldowns = new Set()
 
-// Cache LID -> nomor HP & owner JID
-const lidToNumber = new Map()
+// Cache JID owner (termasuk LID-nya). Pemetaan LID -> nomor HP ada di lib/jid.js
 const ownerJidCache = new Set()
 const ownerNumbers = ownerContacts.map(v => v.trim().replace(/[^0-9]/g, ""))
 
@@ -308,11 +336,15 @@ module.exports = async function ryzuHandler(ryzu, m) {
       sender = msg.key.remoteJid
     }
 
-    const senderId = decodeJid(sender)
+    // Pelajari pasangan LID <-> nomor HP dari key pesan (senderPn/participantPn)
+    jidUtil.learnFromKey(msg.key)
+    const rawSenderId = decodeJid(sender)
+    let senderId = rawSenderId
     const pushname = msg.pushName || "User"
 
     // === BOT IDENTITY ===
-    const botId = decodeJid(ryzu.user?.id || ryzu.authState?.creds?.me?.id)
+    const botId = jidUtil.normalizeJid(decodeJid(ryzu.user?.id || ryzu.authState?.creds?.me?.id))
+    const botLid = ryzu.user?.lid ? jidUtil.normalizeJid(ryzu.user.lid) : null
 
     // === GRUP METADATA ===
     // Dilakukan AWAL agar LID bisa di-resolve sebelum cek isCreator
@@ -343,40 +375,46 @@ module.exports = async function ryzuHandler(ryzu, m) {
       if (groupMetadata) {
         participants = groupMetadata?.participants || []
 
+        // Simpan mapping LID -> nomor HP dari metadata grup
+        if (jidUtil.learnFromParticipants(participants) > 0) funcs.migrateLidUsers()
+
         for (const p of participants) {
-          const pJid = decodeJid(p.id)
-          const pNum = pJid.split("@")[0].replace(/[^0-9]/g, "")
-
-          // Simpan mapping LID -> nomor HP
-          if (p.lid) {
-            const pLid = p.lid.split("@")[0].replace(/[^0-9]/g, "")
-            if (pLid && pNum) lidToNumber.set(pLid, pNum)
-          }
-
+          const pNum = jidUtil.userPart(jidUtil.participantJid(p))
           // Kalau participant ini adalah owner, cache JID-nya (termasuk LID)
           if (ownerNumbers.includes(pNum)) {
-            ownerJidCache.add(pJid)
-            if (p.lid) ownerJidCache.add(decodeJid(p.lid))
+            ownerJidCache.add(jidUtil.normalizeJid(p.id))
+            const pLid = jidUtil.participantLid(p)
+            if (pLid) ownerJidCache.add(pLid)
           }
         }
-
         const isUserAdmin = (p) => p.admin === "admin" || p.admin === "superadmin" || p.admin === true
-        isAdmin = participants.some((p) => decodeJid(p.id) === senderId && isUserAdmin(p))
-        isBotAdmin = participants.some((p) => decodeJid(p.id) === botId && isUserAdmin(p))
+        senderId = await jidUtil.resolveJid(rawSenderId, ryzu)
+        const isMe = (p, ...ids) => {
+          const ids2 = ids.filter(Boolean)
+          return ids2.includes(jidUtil.participantJid(p)) || ids2.includes(jidUtil.normalizeJid(p.id)) ||
+            ids2.includes(jidUtil.participantLid(p))
+        }
+        isAdmin = participants.some((p) => isMe(p, senderId, jidUtil.normalizeJid(rawSenderId)) && isUserAdmin(p))
+        isBotAdmin = participants.some((p) => isMe(p, botId, botLid) && isUserAdmin(p))
       }
     }
 
     // === RESOLVE NOMOR DARI LID ===
-    let resolvedNum = senderId.split("@")[0].replace(/[^0-9]/g, "")
-    if (resolvedNum.length > 13 && lidToNumber.has(resolvedNum)) {
-      resolvedNum = lidToNumber.get(resolvedNum)
+    // senderId selalu diusahakan berupa nomor HP (628xxx@s.whatsapp.net), bukan LID.
+    senderId = await jidUtil.resolveJid(senderId, ryzu)
+    if (jidUtil.isLid(rawSenderId) && !jidUtil.isLid(senderId)) {
+      funcs.migrateLidUsers(jidUtil.normalizeJid(rawSenderId), senderId)
     }
+    const resolvedNum = jidUtil.userPart(senderId).replace(/[^0-9]/g, "")
 
     const isCreator =
       ownerJidCache.has(senderId) ||                          // JID sudah dikenal owner
+      ownerJidCache.has(jidUtil.normalizeJid(rawSenderId)) || // LID owner yang sudah dikenal
       ownerNumbers.includes(resolvedNum) ||                   // Nomor resolved cocok
-      ownerNumbers.some(o => resolvedNum.endsWith(o)) ||      // Suffix match (62xxx vs 0xxx)
-      ownerNumbers.some(o => o.endsWith(resolvedNum))         // Reverse suffix
+      (resolvedNum.length >= 8 && (
+        ownerNumbers.some(o => resolvedNum.endsWith(o)) ||    // Suffix match (62xxx vs 0xxx)
+        ownerNumbers.some(o => o.endsWith(resolvedNum))       // Reverse suffix
+      ))
 
     const _baseMsg = msg.message?.ephemeralMessage?.message || msg.message
     let rawText = (
@@ -536,7 +574,8 @@ module.exports = async function ryzuHandler(ryzu, m) {
     const chessHandled = await chessHandler({ from, sender: senderId, text, reply })
     if (chessHandled) return
 
-    const mentionUser = _baseMsg?.extendedTextMessage?.contextInfo?.mentionedJid || []
+    // mentionedJid bisa berisi LID (@lid) -> ubah ke nomor HP asli
+    const rawMentionUser = _baseMsg?.extendedTextMessage?.contextInfo?.mentionedJid || []
 
     // Baca contextInfo dari berbagai jenis pesan (teks reply, caption image/video/audio/document)
     const _ctxInfo =
@@ -547,6 +586,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
       _baseMsg?.documentMessage?.contextInfo ||
       _baseMsg?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo ||
       null
+
+    const mentionUser = await jidUtil.resolveJids(
+      rawMentionUser.length ? rawMentionUser : (_ctxInfo?.mentionedJid || []), ryzu)
 
     const quoted = _ctxInfo?.quotedMessage
     const quotedMsg = quoted
@@ -634,13 +676,13 @@ module.exports = async function ryzuHandler(ryzu, m) {
           const boardTeks = renderBoard(room.board);
           
           if (winner) {
-            await sendMsg({ text: `🎮 *TIC TAC TOE*\n\n${boardTeks}\n🎉 @${senderId.split("@")} MENANG!`, mentions: [senderId] });
+            await sendMsg({ text: `🎮 *TIC TAC TOE*\n\n${boardTeks}\n🎉 @${senderId.split("@")[0]} MENANG!`, mentions: [senderId] });
             delete ryzu.ttt[from][isReplyId];
           } else if (tie) {
             await sendMsg({ text: `🎮 *TIC TAC TOE*\n\n${boardTeks}\n🤝 SERI!`, mentions: [room.p1, room.p2] });
             delete ryzu.ttt[from][isReplyId];
           } else {
-            let nextMsg = await sendMsg({ text: `🎮 *TIC TAC TOE*\n\n${boardTeks}\nGiliran: @${room.turn.split("@")}\nBalas pesan ini untuk membalas!`, mentions: [room.turn] });
+            let nextMsg = await sendMsg({ text: `🎮 *TIC TAC TOE*\n\n${boardTeks}\nGiliran: @${room.turn.split("@")[0]}\nBalas pesan ini untuk membalas!`, mentions: [room.turn] });
             if (nextMsg?.key?.id) {
               ryzu.ttt[from][nextMsg.key.id] = room;
             }
@@ -862,12 +904,17 @@ module.exports = async function ryzuHandler(ryzu, m) {
       }
 
       const rawQuotedUser = _ctxInfo?.participant || _ctxInfo?.remoteJid || null
-      const quotedUser = rawQuotedUser ? decodeJid(rawQuotedUser) : null
+      const quotedUser = rawQuotedUser ? await jidUtil.resolveJid(decodeJid(rawQuotedUser), ryzu) : null
+
+      // participants untuk command: id = nomor HP (kalau diketahui), lid & rawId tetap tersedia
+      const ctxParticipants = participants.map((p) => ({
+        ...p, id: jidUtil.participantJid(p) || p.id, lid: jidUtil.participantLid(p) || p.lid, rawId: p.id
+      }))
 
       const ctx = {
         ryzu, m, msg, from, sender: senderId, pushname, body, args, q, prefix,
-        command: commandName, isGroup, isCreator, isAdmin, isBotAdmin, participants,
-        groupMetadata, mentionUser, quoted: quotedMsg, quotedMsgCtx: _ctxInfo, quotedUser, reply, funcs,
+        command: commandName, isGroup, isCreator, isAdmin, isBotAdmin, participants: ctxParticipants,
+        groupMetadata, mentionUser, rawMentionUser, rawQuotedUser, quoted: quotedMsg, quotedMsgCtx: _ctxInfo, quotedUser, reply, funcs,
         axios, exec, user, isPremium
       }
 

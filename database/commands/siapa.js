@@ -11,7 +11,8 @@ module.exports = {
     const participants = metadata.participants
 
     const random = participants[Math.floor(Math.random() * participants.length)]
-    const tag = random.id
+    // Di grup mode LID, random.id berupa LID: pakai nomor HP-nya kalau ada
+    const tag = require("../../lib/jid").participantJid(random) || random.id
 
     return ryzu.sendMessage(from, {
       text: `👤 Jawabannya adalah: @${tag.split("@")[0]}`,

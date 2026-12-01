@@ -3,14 +3,17 @@ module.exports = {
     execute: async ({
         ryzu, from, reply,
         isGroup, isAdmin,
-        mentionUser, quoted
+        mentionUser, quoted, rawMentionUser = [], rawQuotedUser
     }) => {
 
         if (!isGroup) return reply("❌ Khusus grup.");
         if (!isAdmin) return reply("❌ Admin only.");
 
         // ambil target dari tag atau reply
+        // Pakai JID asli dari WA (bisa LID) untuk aksi grup
         const target =
+            rawMentionUser[0] ||
+            rawQuotedUser ||
             mentionUser?.[0] ||
             quoted?.contextInfo?.participant;
 
