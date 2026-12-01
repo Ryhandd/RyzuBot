@@ -417,25 +417,29 @@ function getSubMenuText(sub, prefix) {
   return menus[sub] || null
 }
 
-// ─── MENU INTERAKTIF (POLLING + BALAS ANGKA) ────────────────────────────────
+// ─── MENU INTERAKTIF (TOMBOL + DAFTAR PILIHAN, CADANGAN BALAS ANGKA) ───────
 const picker = require('../../lib/menuPicker')
+const { sendInteractive, btn } = require('../../lib/interactive')
+
+// MENU_STYLE=text → matikan tombol, kirim kartu teks biasa (kalau tombol
+// tidak muncul di HP user setelah update WhatsApp).
+const USE_BUTTONS = (process.env.MENU_STYLE || 'buttons').toLowerCase() !== 'text'
 
 const MENU_IMAGE = process.env.MENU_IMAGE || 'https://files.catbox.moe/cz6tt0.jpg'
 const OWNER_LINK = 'https://wa.me/628971614687'
 
 const CATEGORIES = [
-  { key: 'all', label: '📜 Semua Menu' },
-  { key: 'rpg', label: '⚔️ RPG & Ekonomi' },
-  { key: 'games', label: '🎲 Games & Werewolf' },
-  { key: 'gacha', label: '🎰 Gacha' },
-  { key: 'media', label: '🎵 Media & Downloader' },
-  { key: 'tools', label: '🧰 Tools & AI' },
-  { key: 'sticker', label: '🧷 Sticker' },
-  { key: 'fun', label: '🎭 Fun & Random' },
-  { key: 'admin', label: '👥 Group Admin' }
+  { key: 'all', label: '📜 Semua Menu', desc: 'Daftar singkat semua command' },
+  { key: 'rpg', label: '⚔️ RPG & Ekonomi', desc: 'Adventure, mining, shop, daily' },
+  { key: 'games', label: '🎲 Games & Werewolf', desc: 'Pilih game yang mau dimainkan' },
+  { key: 'gacha', label: '🎰 Gacha', desc: 'Pull gacha, rate & koleksi' },
+  { key: 'media', label: '🎵 Media & Downloader', desc: 'YouTube, TikTok, IG, Pinterest' },
+  { key: 'tools', label: '🧰 Tools & AI', desc: 'AI, cuaca, kurs, QR, translate' },
+  { key: 'sticker', label: '🧷 Sticker', desc: 'Sticker, audio sticker, smeme' },
+  { key: 'fun', label: '🎭 Fun & Random', desc: 'Apakah, kerang ajaib, seberapa' },
+  { key: 'admin', label: '👥 Group Admin', desc: 'Kick, promote, tagall, owner' }
 ]
 
-// Maks 12 opsi per polling (batas WhatsApp)
 const GAMES = [
   { cmd: 'tebakgambar', label: '🖼️ Tebak Gambar' },
   { cmd: 'tebakgenshin', label: '✨ Tebak Genshin' },
@@ -454,7 +458,7 @@ const GAMES = [
 const numbered = (list) => list.map((o, i) => ({ ...o, label: `${i + 1}. ${o.label}` }))
 
 // ─── THUMBNAIL KECIL (sekali unduh, disimpan di RAM) ────────────────────────
-// Foto bot dikirim sebagai preview kartu (externalAdReply), BUKAN pesan gambar,
+// Foto bot tampil sebagai thumbnail kartu (lokasi/externalAdReply), BUKAN pesan gambar,
 // jadi user tidak perlu tap-download foto setiap kali ketik .menu.
 let thumbCache = null
 let thumbFailedAt = 0
@@ -476,7 +480,7 @@ async function fetchThumb() {
     try {
       // Kecilkan supaya pesan tetap ringan (~20-40 KB)
       const sharp = require('sharp')
-      buf = await sharp(buf).resize({ width: 480, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer()
+      buf = await sharp(buf).resize({ width: 300, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer()
     } catch (_) { /* sharp tidak ada → pakai apa adanya kalau tidak terlalu besar */ }
     if (buf.length > 150 * 1024) throw new Error(`thumbnail terlalu besar (${buf.length} B)`)
     thumbCache = buf
@@ -488,16 +492,33 @@ async function fetchThumb() {
   }
 }
 
+// Kirim daftar pilihan game. Tombol gagal → daftar angka biasa.
+async function sendGamePicker({ ryzu, from, msg, prefix, reply }) {
+  const games = GAMES.map((g, i) => ({ ...g, n: i + 1, id: `${prefix}${g.cmd}` }))
+  const options = games.map((g) => ({ label: g.label, cmd: g.id }))
+  const numberedText = games.map((g) => `${g.n}. ${g.label}`).join('\n')
+  if (USE_BUTTONS) {
+    try {
+      const sent = await sendInteractive(ryzu, from, {
+        body: `🎮 *Mau main apa?*\nKetuk *Pilih Game*, centang salah satu, lalu tekan Kirim.\n\nAtau balas pesan ini dengan angkanya:\n${numberedText}`,
+        footer: 'RyzuBot • Games',
+        buttons: [btn.list('🎮 Pilih Game', [{ title: 'Mini Games', rows: games.map((g) => ({ title: g.label, description: `${prefix}${g.cmd}`, id: g.id })) }])]
+      }, { quoted: msg })
+      picker.register(sent?.key?.id, { options })
+      return
+    } catch (e) {
+      console.error('[MENU] Tombol games gagal, pakai teks:', e.message)
+    }
+  }
+  const sent = await reply(`🎮 *Mau main apa?* Balas pesan ini dengan angkanya:\n${numberedText}`)
+  picker.register(sent?.key?.id, { options })
+}
+
 async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
   const text = getSubMenuText(sub, prefix)
   if (!text) return false
   await reply(text)
-  if (sub === 'games') {
-    await picker.sendPoll(ryzu, from, {
-      name: '🎮 Mau main apa? (pilih satu)',
-      options: numbered(GAMES).map((g) => ({ label: g.label, cmd: `${prefix}${g.cmd}` }))
-    }, { quoted: msg }).catch((e) => console.error('[MENU] Gagal kirim polling games:', e.message))
-  }
+  if (sub === 'games') await sendGamePicker({ ryzu, from, msg, prefix, reply })
   return true
 }
 
@@ -551,31 +572,53 @@ const menuModule = {
 ┌  ◦ *DAFTAR MENU*
 ${cats.map((c, i) => `${i === cats.length - 1 ? '└' : '│'}  ${c.label}`).join('\n')}
 
-👇 *Pilih lewat polling di bawah*,
-atau *balas pesan ini* dengan angkanya (contoh: 3).
-Bisa juga ketik ${prefix}menu <kategori>, misal ${prefix}menu games`
+👇 Ketuk *Lihat Semua Menu*, pilih kategori, lalu tekan Kirim.
+Atau *balas pesan ini* dengan angkanya (contoh: 3),
+atau ketik ${prefix}menu <kategori>, misal ${prefix}menu games`
 
     const options = cats.map((c) => ({ label: c.label, cmd: `${prefix}menu ${c.key}` }))
 
     try {
       const thumb = await getThumb()
+
+      if (USE_BUTTONS) {
+        try {
+          const sent = await sendInteractive(ryzu, from, {
+            body: menuText,
+            footer: 'RyzuBot • Multi-Device',
+            header: { title: 'RyzuBot', name: `Halo ${nama} 👋`, thumbnail: thumb },
+            mentions: [sender],
+            buttons: [
+              btn.reply('❓ Help', `${prefix}help`),
+              btn.url('👑 Kontak Owner', OWNER_LINK),
+              btn.list('📋 Lihat Semua Menu', [{
+                title: 'Kategori Menu',
+                rows: CATEGORIES.map((c) => ({ title: c.label, description: c.desc, id: `${prefix}menu ${c.key}` }))
+              }])
+            ]
+          }, { quoted: msg })
+          picker.register(sent?.key?.id, { options })
+          return
+        } catch (e) {
+          console.error('[MENU] Tombol gagal, pakai kartu teks:', e.message)
+        }
+      }
+
+      // Cadangan: kartu teks dengan foto sebagai preview (tanpa download)
       const externalAdReply = {
         title: 'RyzuBot',
-        body: `Halo ${nama}! Pilih menu di bawah 👇`,
+        body: `Halo ${nama}! Balas angka untuk pilih menu 👇`,
         mediaType: 1,
         thumbnailUrl: MENU_IMAGE,
         renderLargerThumbnail: true,
         sourceUrl: OWNER_LINK
       }
       if (thumb) externalAdReply.thumbnail = thumb
-
       const card = await ryzu.sendMessage(from, {
-        text: menuText,
+        text: menuText.replace(/👇 Ketuk \*Lihat Semua Menu\*.*\n/, '👇 '),
         contextInfo: { mentionedJid: [sender], externalAdReply }
       }, { quoted: msg })
-      if (card?.key?.id) picker.register(card.key.id, { options })
-
-      await picker.sendPoll(ryzu, from, { name: '📋 Lihat menu: pilih kategori', options })
+      picker.register(card?.key?.id, { options })
     } catch (e) {
       console.error('[MENU ERROR]', e.message)
       return reply(`❌ Error: ${e.message}`)

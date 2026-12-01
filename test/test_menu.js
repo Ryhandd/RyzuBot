@@ -1,6 +1,7 @@
 /**
- * Tes menu interaktif (offline): polling kategori, polling games, vote
- * terenkripsi (termasuk jid LID), dan fallback balas angka.
+ * Tes menu interaktif (offline): tombol Help / Kontak Owner / Lihat Semua
+ * Menu, daftar pilihan kategori & game, cadangan balas angka, dan cadangan
+ * kartu teks kalau pesan tombol gagal dikirim.
  *
  * Jalankan: node test/test_menu.js
  */
@@ -8,18 +9,16 @@
 
 process.env.SMOKE_TEST = "1"
 const assert = require("assert")
-const crypto = require("crypto")
+const fs = require("fs")
 const path = require("path")
-const { aesEncryptGCM, hmacSign, proto } = require("@whiskeysockets/baileys")
 
 const ROOT = path.join(__dirname, "..")
 const picker = require(path.join(ROOT, "lib", "menuPicker"))
+const { sendInteractive, btn } = require(path.join(ROOT, "lib", "interactive"))
 const menu = require(path.join(ROOT, "database", "commands", "menu"))
 
 const BOT = "6281111111111@s.whatsapp.net"
-const BOT_LID = "99999999999999@lid"
 const USER = "6283333333333@s.whatsapp.net"
-const USER_LID = "88888888888888@lid"
 const GROUP = "120363000000000000@g.us"
 
 let passed = 0
@@ -34,119 +33,109 @@ async function check(name, fn) {
   }
 }
 
-function makeSock(sent) {
-  let n = 0
-  return {
-    user: { id: BOT, lid: BOT_LID },
-    authState: { creds: { me: { id: BOT, lid: BOT_LID } } },
+function makeSock({ relayFails = false } = {}) {
+  const sock = {
+    sent: [], relayed: [],
+    user: { id: BOT },
+    authState: { creds: { me: { id: BOT } } },
     sendMessage: async (jid, content, opts) => {
-      sent.push({ jid, content, opts })
-      return { key: { id: "SENT" + ++n, remoteJid: jid, fromMe: true } }
+      sock.sent.push({ jid, content, opts })
+      return { key: { id: "SENT" + sock.sent.length, remoteJid: jid, fromMe: true } }
+    },
+    relayMessage: async (jid, message, opts) => {
+      if (relayFails) throw new Error("relay ditolak")
+      sock.relayed.push({ jid, message, opts })
+      return opts.messageId
     }
   }
+  return sock
 }
 
-// Kebalikan dari decryptPollVote milik Baileys (seperti yang dilakukan HP user)
-function encryptVote({ encKey, pollMsgId, creatorJid, voterJid, optionLabel }) {
-  const sign = Buffer.concat([
-    Buffer.from(pollMsgId), Buffer.from(creatorJid), Buffer.from(voterJid),
-    Buffer.from("Poll Vote"), new Uint8Array([1])
-  ])
-  const key0 = hmacSign(encKey, new Uint8Array(32), "sha256")
-  const decKey = hmacSign(sign, key0, "sha256")
-  const iv = crypto.randomBytes(12)
-  const selected = optionLabel ? [crypto.createHash("sha256").update(optionLabel).digest()] : []
-  const plain = proto.Message.PollVoteMessage.encode({ selectedOptions: selected }).finish()
-  const encPayload = aesEncryptGCM(plain, decKey, iv, Buffer.from(`${pollMsgId}\u0000${voterJid}`))
-  return { encPayload, encIv: iv }
-}
+const interactiveOf = (r) => r.message.viewOnceMessage.message.interactiveMessage
+const buttonsOf = (r) => interactiveOf(r).nativeFlowMessage.buttons.map((b) => ({ name: b.name, params: JSON.parse(b.buttonParamsJson) }))
 
-function voteMsg({ pollId, participant, vote }) {
+function ctx(sock, extra = {}) {
+  const replies = []
   return {
-    key: { id: "VOTE" + Math.random(), remoteJid: GROUP, participant, fromMe: false },
-    message: { pollUpdateMessage: { pollCreationMessageKey: { id: pollId, remoteJid: GROUP, fromMe: true }, vote } }
+    replies,
+    ryzu: sock, from: GROUP, msg: { key: { id: "M1", remoteJid: GROUP }, message: { conversation: ".menu" } },
+    pushname: "Tester", prefix: ".", sender: USER, isGroup: true,
+    funcs: { checkUser() {}, runtime: () => "1j" },
+    reply: async (t) => { replies.push(t); return { key: { id: "REPLY" + replies.length } } },
+    args: [], ...extra
   }
 }
-
-const baseCtx = (sent, extra = {}) => ({
-  ryzu: makeSock(sent), from: GROUP, msg: { key: { id: "M1" }, message: { conversation: ".menu" } },
-  pushname: "Tester", prefix: ".", sender: USER, isGroup: true,
-  funcs: { checkUser() {}, runtime: () => "1j" },
-  reply: async (t) => sent.push({ jid: GROUP, content: { text: t }, reply: true }),
-  args: [], ...extra
-})
 
 async function main() {
   global.rpg = {}
   console.log("🧪 Menu interaktif")
 
-  const sent = []
-  await check(".menu kirim kartu preview (bukan gambar) + polling kategori", async () => {
-    await menu.execute(baseCtx(sent))
-    assert.strictEqual(sent.length, 2)
-    const [card, poll] = sent
-    assert.ok(!card.content.image, "tidak boleh kirim pesan gambar")
-    assert.ok(card.content.contextInfo.externalAdReply, "harus pakai externalAdReply")
-    assert.ok(card.content.text.includes("1. 📜 Semua Menu"))
-    assert.strictEqual(poll.content.poll.values.length, menu.CATEGORIES.length)
-    assert.strictEqual(poll.content.poll.selectableCount, 1)
-    assert.ok(picker.get("SENT1") && picker.get("SENT2"), "kartu & polling terdaftar")
+  await check(".menu kirim tombol Help, Kontak Owner, Lihat Semua Menu", async () => {
+    const sock = makeSock()
+    await menu.execute(ctx(sock))
+    assert.strictEqual(sock.sent.length, 0, "tidak boleh kirim gambar/teks terpisah")
+    assert.strictEqual(sock.relayed.length, 1)
+    const r = sock.relayed[0]
+    assert.strictEqual(r.opts.additionalNodes[0].tag, "biz", "node biz wajib supaya tombol tampil")
+    const b = buttonsOf(r)
+    assert.deepStrictEqual(b.map((x) => x.name), ["quick_reply", "cta_url", "single_select"])
+    assert.strictEqual(b[0].params.id, ".help")
+    assert.ok(b[1].params.url.startsWith("https://wa.me/"))
+    const rows = b[2].params.sections[0].rows
+    assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.map((c) => `.menu ${c.key}`))
+    assert.ok(interactiveOf(r).body.text.includes("Lihat Semua Menu"))
   })
 
-  await check("balas angka ke kartu menu → .menu games", async () => {
-    assert.strictEqual(picker.pickByNumber("SENT1", "3"), ".menu games")
-    assert.strictEqual(picker.pickByNumber("SENT1", "99"), null)
+  await check("balas angka ke pesan tombol → .menu games", async () => {
+    const sock = makeSock()
+    await menu.execute(ctx(sock))
+    const id = sock.relayed[0].opts.messageId
+    assert.strictEqual(picker.pickByNumber(id, "3"), ".menu games")
+    assert.strictEqual(picker.pickByNumber(id, "99"), null)
     assert.strictEqual(picker.pickByNumber("TIDAKADA", "1"), null)
   })
 
-  const pollId = "SENT2"
-  const session = picker.get(pollId)
-  const gamesLabel = session.options[2].label
-
-  await check("vote polling (jid nomor) didekripsi → .menu games", async () => {
-    const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT, voterJid: USER, optionLabel: gamesLabel })
-    const cmd = picker.resolvePollVote({ ryzu: makeSock([]), msg: voteMsg({ pollId, participant: USER, vote }), senderId: USER })
-    assert.strictEqual(cmd, ".menu games")
+  await check("tombol gagal dikirim → kartu teks + preview foto (bukan gambar)", async () => {
+    const sock = makeSock({ relayFails: true })
+    await menu.execute(ctx(sock))
+    assert.strictEqual(sock.sent.length, 1)
+    const c = sock.sent[0].content
+    assert.ok(!c.image, "tidak boleh kirim pesan gambar")
+    assert.ok(c.contextInfo.externalAdReply)
+    assert.ok(c.text.includes("1. 📜 Semua Menu"))
+    assert.ok(!c.text.includes("Lihat Semua Menu"), "teks tombol dibuang di kartu cadangan")
+    assert.strictEqual(picker.pickByNumber("SENT1", "2"), ".menu rpg")
   })
 
-  await check("vote polling di grup LID tetap terbaca", async () => {
-    const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT_LID, voterJid: USER_LID, optionLabel: gamesLabel })
-    const msg = voteMsg({ pollId, participant: USER_LID, vote })
-    msg.key.participantPn = USER
-    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg, senderId: USER }), ".menu games")
+  await check("header foto = kartu lokasi dengan thumbnail (tanpa download)", async () => {
+    const sock = makeSock()
+    const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
+    await sendInteractive(sock, GROUP, { body: "x", header: { title: "RyzuBot", thumbnail: thumb }, buttons: [btn.reply("a", ".a")] })
+    const h = interactiveOf(sock.relayed[0]).header
+    assert.strictEqual(h.hasMediaAttachment, true)
+    assert.ok(Buffer.from(h.locationMessage.jpegThumbnail).equals(thumb))
+    assert.ok(!h.imageMessage)
   })
 
-  await check("vote yang sama datang dua kali → hanya diproses sekali", async () => {
-    const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT, voterJid: USER, optionLabel: gamesLabel })
-    const m = voteMsg({ pollId, participant: USER, vote })
-    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: m, senderId: USER }), ".menu games")
-    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: m, senderId: USER }), "")
-  })
-
-  await check("vote dibatalkan → string kosong, polling asing → null", async () => {
-    const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT, voterJid: USER, optionLabel: null })
-    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: voteMsg({ pollId, participant: USER, vote }), senderId: USER }), "")
-    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: voteMsg({ pollId: "LAIN", participant: USER, vote }), senderId: USER }), null)
-  })
-
-  const sent2 = []
-  await check(".menu games → teks + polling pilih game", async () => {
-    await menu.execute(baseCtx(sent2, { args: ["games"] }))
-    assert.ok(sent2[0].content.text.includes("GAMES"))
-    const poll = sent2[1].content.poll
-    assert.ok(poll && poll.values.length <= 12)
-    // reply() tidak lewat socket, jadi polling games = pesan socket pertama (SENT1)
-    assert.strictEqual(picker.pickByNumber("SENT1", "1"), ".tebakgambar")
+  await check(".menu games → teks + daftar Pilih Game", async () => {
+    const sock = makeSock()
+    const c = ctx(sock, { args: ["games"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("GAMES"))
+    const b = buttonsOf(sock.relayed[0])
+    assert.strictEqual(b[0].name, "single_select")
+    const ids = b[0].params.sections[0].rows.map((x) => x.id)
+    assert.deepStrictEqual(ids, menu.GAMES.map((g) => `.${g.cmd}`))
+    assert.strictEqual(picker.pickByNumber(sock.relayed[0].opts.messageId, "1"), ".tebakgambar")
   })
 
   await check(".menu 3 (angka) sama dengan .menu games", async () => {
-    const s = []
-    await menu.execute(baseCtx(s, { args: ["3"] }))
-    assert.ok(s[0].content.text.includes("GAMES"))
+    const c = ctx(makeSock(), { args: ["3"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("GAMES"))
   })
 
-  await check("semua game di polling ada command-nya", async () => {
-    const fs = require("fs")
+  await check("semua game di daftar ada command-nya & langsung bisa mulai", async () => {
     const names = new Set()
     for (const f of fs.readdirSync(path.join(ROOT, "database", "commands"))) {
       if (!f.endsWith(".js")) continue
@@ -158,12 +147,31 @@ async function main() {
       const name = g.cmd.split(" ")[0]
       assert.ok(names.has(name), `command .${name} tidak ada`)
     }
-    // Game yang wajib argumen sudah diberi nilai default supaya langsung mulai
     assert.ok(menu.GAMES.some((g) => /^math (noob|easy|normal|hard|insane)$/.test(g.cmd)))
     assert.ok(menu.GAMES.some((g) => /^chess \d+$/.test(g.cmd)))
   })
 
+  await check("pilihan dari daftar (respon native flow) dijalankan ryzu.js", async () => {
+    const handler = require(path.join(ROOT, "ryzu.js"))
+    const sock = makeSock()
+    sock.groupMetadata = async () => ({ id: GROUP, subject: "Tes", participants: [{ id: BOT, admin: "admin" }, { id: USER }] })
+    const full = new Proxy(sock, { get: (t, p) => (p in t ? t[p] : (p === "then" || typeof p === "symbol") ? undefined : async () => {}) })
+    await handler(full, {
+      type: "notify",
+      messages: [{
+        key: { id: "RESP1", remoteJid: GROUP, participant: USER, fromMe: false },
+        pushName: "Tester",
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "single_select", paramsJson: JSON.stringify({ id: ".menu games" }) } } }
+      }]
+    })
+    const texts = sock.sent.map((s) => s.content.text || "")
+    assert.ok(texts.some((t) => t.includes("GAMES")), "isi menu games terkirim")
+    assert.ok(sock.relayed.length === 1, "daftar Pilih Game terkirim")
+  })
+
   console.log(`\n${process.exitCode ? "❌ Ada yang gagal" : "✅ Semua lulus"} (${passed} lulus)`)
+  process.exit(process.exitCode || 0)
 }
 
 main()

@@ -415,21 +415,12 @@ module.exports = async function ryzuHandler(ryzu, m) {
       }
     }
 
-    // ─── MENU INTERAKTIF: VOTE POLLING / BALAS ANGKA ───────────────────────
-    // Vote polling menu & balasan angka ke pesan menu diubah jadi command biasa
-    // (mis. ".menu games" / ".tebakgambar") lalu diproses seperti diketik user.
-    if (msg.message?.pollUpdateMessage) {
-      let picked = null
-      try {
-        picked = require("./lib/menuPicker").resolvePollVote({ ryzu, msg, senderId })
-      } catch (e) {
-        logCmd.error(`Poll vote gagal (chat=${from}):`, e)
-      }
-      if (!picked) return // bukan polling menu bot, kedaluwarsa, atau vote dibatalkan
-      rawText = picked
-      // Ganti isi pesan supaya quote balasan tampil sebagai pilihan user
-      msg.message = { conversation: picked }
-    } else if (/^\d{1,2}$/.test(rawText)) {
+    // Vote polling tidak dipakai bot: abaikan
+    if (msg.message?.pollUpdateMessage) return
+
+    // ─── MENU: BALAS ANGKA KE PESAN MENU ───────────────────────────────────
+    // Balasan "3" ke pesan menu bot diubah jadi command (mis. ".menu games").
+    if (/^\d{1,2}$/.test(rawText)) {
       const replyTo = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId
       const picked = replyTo && require("./lib/menuPicker").pickByNumber(replyTo, rawText)
       if (picked) rawText = picked
