@@ -311,6 +311,17 @@ const QUICK = {
 // Perintah yang menghapus data: dari tombol hanya tampilkan cara pakai, tidak langsung jalan
 const CONFIRM = new Set(['unregister', 'ww reset'])
 
+// Perintah yang butuh media atau pesan yang dibalas: dari tombol tampilkan cara pakai
+const MEDIA = {
+  sticker: 'Kirim gambar/video dengan caption perintah ini, atau balas gambar/video.',
+  s: 'Kirim gambar/video dengan caption perintah ini, atau balas gambar/video.',
+  sa: 'Kirim video bersuara, atau foto lalu balas audio, dengan perintah ini.',
+  smeme: 'Kirim atau balas gambar dengan perintah ini.',
+  toimg: 'Balas sticker dengan perintah ini.',
+  remini: 'Kirim atau balas foto dengan perintah ini.',
+  del: 'Balas pesan bot yang mau dihapus dengan perintah ini.'
+}
+
 /** "addmoney / setmoney @tag <jumlah>" → ["addmoney @tag <jumlah>", "setmoney @tag <jumlah>"]:
  *  isian di bentuk terakhir juga berlaku untuk alias sebelumnya yang polos. */
 function expandParts(cmd) {
@@ -333,7 +344,7 @@ function buildPickerSections(key, prefix) {
         const parsed = parseCommand(part)
         const { name } = parsed
         // Perintah khusus owner tidak dijalankan langsung dari tombol
-        const needsArgs = parsed.needsArgs || /owner/i.test(title) || CONFIRM.has(name)
+        const needsArgs = parsed.needsArgs || /owner/i.test(title) || CONFIRM.has(name) || !!MEDIA[name]
         const quick = QUICK[part]
         const id = quick ? `${prefix}${quick.run}` : needsArgs ? `${prefix}menu cara ${part}` : `${prefix}${part}`
         if (seen.has(id)) continue
@@ -355,16 +366,30 @@ function findCommand(part) {
       }
     }
   }
+  // ".menu cara craft" → cocokkan nama perintahnya saja
+  const name = parseCommand(part).name
+  for (const m of Object.values(MENU)) {
+    for (const [, rows] of m.sections) {
+      for (const [cmd, info] of rows) {
+        const hit = cmd && expandParts(cmd).find((p) => parseCommand(p).name === name)
+        if (hit) return { part: hit, info }
+      }
+    }
+  }
   return null
 }
 
 function usageText(part, prefix) {
   const found = findCommand(part)
   if (!found) return null
-  return `*Cara pakai ${prefix}${parseCommand(part).name}*\n` +
+  const name = parseCommand(found.part).name
+  const media = MEDIA[name]
+  const hasArgs = parseCommand(found.part).needsArgs
+  return `*Cara pakai ${prefix}${name}*\n` +
     `Ketik: ${prefix}${found.part}\n` +
-    `Fungsi: ${found.info}\n\n` +
-    `Ganti bagian <...> dengan isianmu. Untuk @tag, tag orangnya atau balas pesannya.`
+    `Fungsi: ${found.info}` +
+    (media ? `\n\n${media}` : '') +
+    (hasArgs ? `\n\nGanti bagian <...> dengan isianmu. Untuk @tag, tag orangnya atau balas pesannya.` : '')
 }
 
 async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
@@ -395,7 +420,13 @@ async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
   }
   // Cadangan tanpa tombol: daftar bernomor, bisa dibalas angka
   let n = 0
-  const body = sections.map((sec) => `*${sec.title}*\n${sec.rows.map((r) => `${++n}. ${r.title} — ${r.description}`).join('\n')}`).join('\n\n')
+  const body = m.sections.map(([title, rows]) => {
+    // Baris info (tanpa perintah) tetap ditampilkan, tanpa nomor
+    const infos = rows.filter(([cmd]) => !cmd).map(([, info]) => info)
+    const sec = sections.find((x) => x.title === title)
+    const lines = (sec?.rows || []).map((r) => `${++n}. ${r.title} — ${r.description}`)
+    return `*${title}*\n${[...lines, ...infos].join('\n')}`
+  }).join('\n\n')
   const sent = await reply(`*${m.title.toUpperCase()}*\n${m.intro}\n\n${body}\n\nBalas pesan ini dengan nomornya untuk memilih.\n${FOOTER(prefix)}`)
   picker.register(sent?.key?.id, { options })
   return true

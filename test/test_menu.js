@@ -179,6 +179,24 @@ async function main() {
     assert.ok(c.replies[0].includes("Ketik: .addmoney @tag <jumlah>"), c.replies[0])
   })
 
+  await check("cadangan teks tetap memuat info (peluang gacha), cara pakai cukup nama perintah", async () => {
+    const c = ctx(makeSock({ relayFails: true }), { args: ["gacha"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("Legendary 5%"), c.replies[0])
+    const c2 = ctx(makeSock(), { args: ["cara", "craft"] })
+    await menu.execute(c2)
+    assert.ok(c2.replies[0].includes("Ketik: .craft <sword|armor|rod>"), c2.replies[0])
+  })
+
+  await check("perintah yang butuh media/balasan tidak langsung jalan dari tombol", async () => {
+    const all = Object.keys(menu.MENU).flatMap((k) => menu.buildPickerSections(k, ".").flatMap((sec) => sec.rows))
+    const byTitle = Object.fromEntries(all.map((r) => [r.title, r.id]))
+    for (const t of [".sticker", ".s", ".toimg", ".remini", ".del"]) assert.ok(byTitle[t].startsWith(".menu cara "), t)
+    const c = ctx(makeSock(), { args: ["cara", "remini"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("balas foto"), c.replies[0])
+  })
+
   await check(".menu cara <perintah> → cara pakai singkat", async () => {
     const c = ctx(makeSock(), { args: ["cara", "craft", "<sword|armor|rod>"] })
     await menu.execute(c)
