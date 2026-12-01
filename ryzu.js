@@ -247,7 +247,8 @@ async function init() {
   await readCommands()
 }
 
-init().catch((e) => logBoot.error("Inisialisasi handler gagal:", e))
+// Disimpan supaya tes bisa menunggu sampai data & command selesai dimuat
+const ready = init().then(() => true, (e) => { logBoot.error("Inisialisasi handler gagal:", e); return false })
 
 const shimiFastReply = {
   oy: "apa bestiee??🥰", oyy: "apa bestiee??🥰",
@@ -862,3 +863,5 @@ module.exports = async function ryzuHandler(ryzu, m) {
     notifyOwner(`⚠️ *BOT ERROR*\n\n${e.message}`, `main:${e.message}`)
   }
 }
+
+module.exports.ready = ready

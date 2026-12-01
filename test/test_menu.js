@@ -244,11 +244,9 @@ async function integration() {
   // Dipanggil dari proses anak (cwd = folder sementara, tanpa MongoDB)
   global.rpg = {}
   const handler = require(path.join(ROOT, "ryzu.js"))
-  // Tunggu init() ryzu.js selesai memuat command
-  for (let i = 0; i < 100 && !(global.rpgLoaded || Object.keys(require.cache).some((k) => k.endsWith(path.join("commands", "ww.js")))); i++) {
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  await new Promise((r) => setTimeout(r, 300))
+  // Tunggu init() ryzu.js selesai (data user & command dimuat), gagal kalau tidak
+  const ok = await Promise.race([handler.ready, new Promise((r) => setTimeout(() => r("timeout"), 30000))])
+  if (ok !== true) throw new Error(`init ryzu.js tidak selesai: ${ok}`)
   const sock = makeSock()
   sock.groupMetadata = async () => ({ id: GROUP, subject: "Tes", participants: [{ id: BOT, admin: "admin" }, { id: USER }] })
   const full = new Proxy(sock, { get: (t, p) => (p in t ? t[p] : (p === "then" || typeof p === "symbol") ? undefined : async () => {}) })
