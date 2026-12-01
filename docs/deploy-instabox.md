@@ -157,6 +157,8 @@ Kalau `git pull` menolak karena ada perubahan lokal:
 ```bash
 git status            # lihat file apa yang berubah
 git stash && git pull # simpan perubahan lokal, lalu tarik update
+npm install --omit=dev --no-audit --no-fund
+sudo systemctl restart ryzubot
 ```
 
 ## 7. Perintah sehari-hari
@@ -178,13 +180,19 @@ git stash && git pull # simpan perubahan lokal, lalu tarik update
 sudo systemctl stop ryzubot
 cd /opt/ryzubot/RyzuBot
 npm run reset                 # hapus folder RyzuSesi + sesi di MongoDB
+# pastikan output ada "Sesi di MongoDB (__sesi__) telah dihapus".
+# Kalau muncul "Tidak terhubung ke MongoDB", perbaiki koneksi lalu ulangi
+# npm run reset. Kalau tidak, bot bisa memulihkan sesi lama dari MongoDB.
 sudo systemctl start ryzubot
 sudo journalctl -u ryzubot -f # tunggu KODE PAIRING ANDA
 ```
 
-Cara lain: set `RESET_SESSION=true` di `.env`, restart, lalu kembalikan ke
-`false` setelah tersambung. Atau buat file kosong `touch RESET_SESSION` di
-folder bot sebelum restart (file dihapus otomatis).
+Cara lain (sekali pakai): buat file kosong `touch RESET_SESSION` di folder bot
+lalu restart service. File itu dihapus otomatis setelah dipakai.
+
+> Hindari `RESET_SESSION=true` di `.env` untuk service. Nilai `.env` hanya
+> dibaca saat proses start, jadi selama proses itu hidup bot bisa menghapus
+> sesi lagi setiap reconnect walau `.env` sudah dikembalikan ke `false`.
 
 ## 8. Cegah InstaBox auto-pause
 

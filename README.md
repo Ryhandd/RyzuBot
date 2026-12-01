@@ -36,9 +36,15 @@ cp .env.example .env   # lalu isi nilainya
 npm start
 ```
 
-Saat pertama jalan, bot menampilkan **kode pairing** (atau QR) di terminal.
-Masukkan di HP: **WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan
-dengan nomor telepon saja**. Setelah tersambung, kirim `.menu` ke nomor bot.
+Saat pertama jalan:
+
+- `LOGIN_METHOD=pairing`: terminal menampilkan **KODE PAIRING ANDA**. Di HP buka
+  **WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor
+  telepon saja**, lalu masukkan kodenya.
+- `LOGIN_METHOD=qr`: terminal menampilkan QR. Di HP buka **WhatsApp → Perangkat
+  tertaut → Tautkan perangkat**, lalu scan QR-nya.
+
+Setelah tersambung, kirim `.menu` ke nomor bot.
 
 Kalau `LOGIN_METHOD` kosong dan terminal interaktif, bot menanyakan mau pakai
 QR atau pairing.
@@ -119,7 +125,8 @@ Supaya mesin tidak auto-pause: [`docs/uptime-robot.md`](docs/uptime-robot.md).
 
 - Sesi disimpan di folder `RyzuSesi/` dan dicadangkan otomatis ke MongoDB.
 - Kalau folder sesi hilang (pindah server, redeploy), bot memulihkannya dari MongoDB saat start.
-- Reset total (logout/ganti nomor): `npm run reset`, lalu start ulang dan pairing lagi.
+- Reset total (logout/ganti nomor): **matikan bot dulu**, jalankan `npm run reset`
+  (pastikan sesi MongoDB ikut terhapus), lalu start ulang dan pairing lagi.
 - Bot mencatat instance yang aktif di MongoDB supaya dua proses tidak memakai sesi
   yang sama bersamaan (penyebab umum logout `401`/`405`).
 

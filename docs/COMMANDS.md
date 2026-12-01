@@ -135,18 +135,21 @@ Semua lewat `.ww` (alias `.werewolf`). Dimainkan di grup.
 |---|---|
 | `.ww join <nama>` | Gabung room |
 | `.ww start` | Mulai permainan |
-| `.ww info` / `.wwstatus` | Status permainan |
+| `.ww info` / `.wwstatus` | Cara main & status |
+| `.ww rules` | Aturan main |
 | `.ww cektim` / `.cektim` | Status tim |
-| `.ww kill @tag` | (Werewolf) bunuh target |
-| `.ww protect @tag` | (Guardian) lindungi target |
-| `.ww ramal @tag` | (Seer) intip role target |
-| `.ww vote @tag` | Voting eliminasi siang hari |
-| `.ww next` | Lompati fase |
+| `.ww kill <nama>` | (Werewolf, malam) bunuh target |
+| `.ww protect <nama>` | (Guardian, malam) lindungi target |
+| `.ww ramal <nama>` | (Seer, malam) intip role target |
+| `.ww vote <nama>` | Voting eliminasi |
 | `.ww out` | Keluar room |
 | `.ww reset` | Reset room |
 | `.ww leaderboard` | Peringkat Werewolf |
-| `.cekrole` | Lihat role sendiri lewat private chat |
+| `.cekrole` | Ketik di grup game, role dikirim lewat private chat |
 | `.wwhelp` | Bantuan Werewolf |
+
+`<nama>` adalah nama yang dipakai pemain saat `.ww join`, bukan @tag.
+Fase siang, voting, dan malam berganti otomatis dengan timer.
 
 ## 🎭 Fun
 
@@ -196,10 +199,10 @@ Semua lewat `.ww` (alias `.werewolf`). Dimainkan di grup.
 | `.buy <item> <jumlah>` | | Beli item |
 | `.sell <item> <jumlah>` | | Jual item |
 | `.transfer <item> <jumlah> @tag` | `.tf` | Kirim item/uang |
-| `.invest <jumlah>` | `.investasi` | Investasi |
+| `.invest <tipe> <jumlah>` | `.investasi` | Investasi (`.invest list` untuk lihat tipe) |
 | `.tarik` | `.wd` | Tarik investasi |
 | `.maling @tag` | `.curi`, `.steal` | Curi dari user lain |
-| `.rampok @tag` | `.merampok` | Rampok uang user lain |
+| `.rampok <nominal>` | `.merampok` | Rampok bank (min Rp1.000, berisiko) |
 | `.top <kategori>` | `.leaderboard`, `.lb`, `.rank` | Leaderboard |
 | `.openbox <box>` | `.open`, `.buka` | Buka lootbox |
 | `.daily` / `.weekly` / `.monthly` / `.yearly` | `.claim` | Klaim hadiah berkala |
