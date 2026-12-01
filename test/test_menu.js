@@ -70,7 +70,7 @@ async function main() {
   global.rpg = {}
   console.log("🧪 Menu interaktif")
 
-  await check(".menu kirim tombol Help, Kontak Owner, Lihat Semua Menu", async () => {
+  await check(".menu kirim tombol Help, Kontak Owner, Lihat Semua Menu (pesan pendek)", async () => {
     const sock = makeSock()
     await menu.execute(ctx(sock))
     assert.strictEqual(sock.sent.length, 0, "tidak boleh kirim gambar/teks terpisah")
@@ -78,12 +78,16 @@ async function main() {
     const r = sock.relayed[0]
     assert.strictEqual(r.opts.additionalNodes[0].tag, "biz", "node biz wajib supaya tombol tampil")
     const b = buttonsOf(r)
-    assert.deepStrictEqual(b.map((x) => x.name), ["quick_reply", "cta_url", "single_select"])
+    assert.deepStrictEqual(b.map((x) => x.name), ["quick_reply", "quick_reply", "single_select"])
+    assert.deepStrictEqual(b.map((x) => x.params.display_text || x.params.title), ["Help", "Kontak Owner", "Lihat Semua Menu"])
     assert.strictEqual(b[0].params.id, ".help")
-    assert.ok(b[1].params.url.startsWith("https://wa.me/"))
+    assert.strictEqual(b[1].params.id, ".owner")
     const rows = b[2].params.sections[0].rows
     assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.map((c) => `.menu ${c.key}`))
-    assert.ok(interactiveOf(r).body.text.includes("Lihat Semua Menu"))
+    const body = interactiveOf(r).body.text
+    assert.ok(body.includes("Lihat Semua Menu"))
+    assert.ok(!body.includes("RPG & Ekonomi"), "daftar kategori tidak ditulis di pesan .menu")
+    assert.ok(body.split("\n").length <= 10, "pesan .menu harus pendek")
   })
 
   await check("balas angka ke pesan tombol → .menu games", async () => {
@@ -102,8 +106,8 @@ async function main() {
     const c = sock.sent[0].content
     assert.ok(!c.image, "tidak boleh kirim pesan gambar")
     assert.ok(c.contextInfo.externalAdReply)
-    assert.ok(c.text.includes("1. 📜 Semua Menu"))
-    assert.ok(!c.text.includes("Lihat Semua Menu"), "teks tombol dibuang di kartu cadangan")
+    assert.ok(c.text.includes("1. Semua Menu"))
+    assert.ok(!c.text.includes("Lihat Semua Menu"), "teks tombol tidak ada di kartu cadangan")
     assert.strictEqual(picker.pickByNumber("SENT1", "2"), ".menu rpg")
   })
 
@@ -149,6 +153,50 @@ async function main() {
     }
     assert.ok(menu.GAMES.some((g) => /^math (noob|easy|normal|hard|insane)$/.test(g.cmd)))
     assert.ok(menu.GAMES.some((g) => /^chess \d+$/.test(g.cmd)))
+  })
+
+  await check("semua perintah yang ditulis di menu benar-benar ada", async () => {
+    const names = new Set()
+    for (const f of fs.readdirSync(path.join(ROOT, "database", "commands"))) {
+      if (!f.endsWith(".js")) continue
+      const c = require(path.join(ROOT, "database", "commands", f))
+      if (c?.name) names.add(c.name)
+      for (const a of c?.alias || []) names.add(a)
+    }
+    const missing = []
+    for (const m of Object.values(menu.MENU)) {
+      for (const [, rows] of m.sections) {
+        for (const [cmd] of rows) {
+          if (!cmd || cmd.startsWith("seberapa<")) continue
+          for (const part of cmd.split(" / ")) if (!names.has(part.split(" ")[0])) missing.push(part)
+        }
+      }
+    }
+    assert.deepStrictEqual(missing, [])
+    for (const k of Object.keys(menu.MENU).concat("all")) assert.ok(menu.getSubMenuText(k, ".").includes("Ketik .menu untuk kembali"))
+  })
+
+  await check("Kontak Owner kirim kartu kontak Rayhand", async () => {
+    const owner = require(path.join(ROOT, "database", "commands", "owner"))
+    const sock = makeSock()
+    await owner.execute({ ryzu: sock, from: GROUP, msg: { key: { id: "M", remoteJid: GROUP } } })
+    const c = sock.sent[0].content.contacts
+    assert.strictEqual(c.displayName, "Rayhand")
+    assert.ok(/FN:Rayhand/.test(c.contacts[0].vcard) && /waid=628971614687/.test(c.contacts[0].vcard))
+  })
+
+  await check("Help membalas panduan", async () => {
+    const help = require(path.join(ROOT, "database", "commands", "help"))
+    let out = ""
+    await help.execute({ reply: (t) => { out = t }, prefix: ".", pushname: "Tester" })
+    assert.ok(out.includes("PANDUAN") && out.includes(".menu") && out.includes(".owner"))
+  })
+
+  await check("foto bot dikecilkan jadi thumbnail kecil (ffmpeg)", async () => {
+    const { _resizeWithFfmpeg } = require(path.join(ROOT, "lib", "botThumb"))
+    const out = await _resizeWithFfmpeg(fs.readFileSync(path.join(ROOT, "database", "image", "flins.jpg")))
+    assert.ok(out[0] === 0xff && out[1] === 0xd8, "hasil JPEG")
+    assert.ok(out.length < 60 * 1024)
   })
 
   await check("pilihan dari daftar (respon native flow) dijalankan ryzu.js", async () => {

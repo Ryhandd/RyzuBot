@@ -179,8 +179,9 @@ async function run() {
   check(ryzuSrc.includes("ephemeralMessage"), "ryzu.js unwraps ephemeralMessage")
   check(ryzuSrc.includes("quotedMsgCtx"), "ryzu.js passes quotedMsgCtx")
 
-  const menuSrc = fs.readFileSync(path.join(ROOT, "database", "commands", "menu.js"), "utf8")
-  check(menuSrc.includes("sa —") && menuSrc.includes("sacancel"), "menu.js includes .sa and .sacancel")
+  // Menu dirender dari data, jadi cek teks yang benar-benar dilihat user
+  const stickerMenu = require(path.join(ROOT, "database", "commands", "menu.js")).getSubMenuText("sticker", ".")
+  check(stickerMenu.includes(".sa —") && stickerMenu.includes(".sacancel"), "menu.js includes .sa and .sacancel")
 
   const gi = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8")
   check(gi.includes(".env") && gi.includes("RyzuSesi") && gi.includes("tmp"), ".gitignore protects secrets/session/tmp")
