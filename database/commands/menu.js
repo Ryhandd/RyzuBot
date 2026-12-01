@@ -444,8 +444,8 @@ const GAMES = [
   { cmd: 'tekateki', label: '🤔 Teka-teki' },
   { cmd: 'asahotak', label: '🧠 Asah Otak' },
   { cmd: 'family100', label: '👨‍👩‍👧 Family 100' },
-  { cmd: 'math', label: '➗ Math' },
-  { cmd: 'chess', label: '♟️ Catur vs AI' },
+  { cmd: 'math normal', label: '➗ Math (normal)' },
+  { cmd: 'chess 1000', label: '♟️ Catur vs AI (ELO 1000)' },
   { cmd: 'tictactoe', label: '⭕ Tic-Tac-Toe' },
   { cmd: 'slot', label: '🎰 Slot' },
   { cmd: 'ww', label: '🐺 Werewolf' }
@@ -458,13 +458,20 @@ const numbered = (list) => list.map((o, i) => ({ ...o, label: `${i + 1}. ${o.lab
 // jadi user tidak perlu tap-download foto setiap kali ketik .menu.
 let thumbCache = null
 let thumbFailedAt = 0
-async function getThumb() {
+let thumbInflight = null
+function getThumb() {
+  if (thumbCache) return Promise.resolve(thumbCache)
+  // Beberapa .menu bersamaan saat cache kosong → cukup satu unduhan
+  if (!thumbInflight) thumbInflight = fetchThumb().finally(() => { thumbInflight = null })
+  return thumbInflight
+}
+async function fetchThumb() {
   if (thumbCache) return thumbCache
   if (process.env.SMOKE_TEST) return null
   if (Date.now() - thumbFailedAt < 10 * 60 * 1000) return null
   try {
     const axios = require('axios')
-    const res = await axios.get(MENU_IMAGE, { responseType: 'arraybuffer', timeout: 8000 })
+    const res = await axios.get(MENU_IMAGE, { responseType: 'arraybuffer', timeout: 8000, maxContentLength: 5 * 1024 * 1024 })
     let buf = Buffer.from(res.data)
     try {
       // Kecilkan supaya pesan tetap ringan (~20-40 KB)

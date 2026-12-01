@@ -116,6 +116,13 @@ async function main() {
     assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg, senderId: USER }), ".menu games")
   })
 
+  await check("vote yang sama datang dua kali → hanya diproses sekali", async () => {
+    const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT, voterJid: USER, optionLabel: gamesLabel })
+    const m = voteMsg({ pollId, participant: USER, vote })
+    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: m, senderId: USER }), ".menu games")
+    assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: m, senderId: USER }), "")
+  })
+
   await check("vote dibatalkan → string kosong, polling asing → null", async () => {
     const vote = encryptVote({ encKey: session.encKey, pollMsgId: pollId, creatorJid: BOT, voterJid: USER, optionLabel: null })
     assert.strictEqual(picker.resolvePollVote({ ryzu: makeSock([]), msg: voteMsg({ pollId, participant: USER, vote }), senderId: USER }), "")
@@ -147,7 +154,13 @@ async function main() {
       if (c?.name) names.add(c.name)
       for (const a of c?.alias || []) names.add(a)
     }
-    for (const g of menu.GAMES) assert.ok(names.has(g.cmd), `command .${g.cmd} tidak ada`)
+    for (const g of menu.GAMES) {
+      const name = g.cmd.split(" ")[0]
+      assert.ok(names.has(name), `command .${name} tidak ada`)
+    }
+    // Game yang wajib argumen sudah diberi nilai default supaya langsung mulai
+    assert.ok(menu.GAMES.some((g) => /^math (noob|easy|normal|hard|insane)$/.test(g.cmd)))
+    assert.ok(menu.GAMES.some((g) => /^chess \d+$/.test(g.cmd)))
   })
 
   console.log(`\n${process.exitCode ? "❌ Ada yang gagal" : "✅ Semua lulus"} (${passed} lulus)`)
