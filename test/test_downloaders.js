@@ -221,6 +221,8 @@ async function main() {
     assert.ok(!isMp3(MP4))
     assert.ok(!isMp3(MP2), "MPEG Layer II dianggap mp3")
     assert.ok(!isMp3(AAC_ID3), "AAC dengan tag ID3 dianggap mp3")
+    assert.ok(!isMp3(Buffer.from([0xff, 0xfb, 0x90, 0x00])), "header saja dianggap mp3")
+    assert.ok(!isMp3(MP3.slice(0, 300)), "frame terpotong dianggap mp3")
   })
 
   await test("halaman HTML besar (status 200) tidak dikirim sebagai video", async () => {
