@@ -14,8 +14,10 @@ const providers = (url) => [
       const res = await getJson("https://www.tikwm.com/api/", { params: { url, hd: 1 } })
       if (res?.code !== 0 || !res.data) throw new Error(res?.msg || "respon tidak valid")
       const d = res.data
-      const images = Array.isArray(d.images) && d.images.length ? d.images.map(absTikwm) : null
-      const video = images ? null : absTikwm(d.hdplay || d.play || d.wmplay)
+      const imgs = Array.isArray(d.images) ? d.images.filter((x) => typeof x === "string" && x).map(absTikwm) : []
+      const images = imgs.length ? imgs : null
+      const candidates = [d.hdplay, d.play, d.wmplay].filter(Boolean).map(absTikwm)
+      const video = images ? null : (candidates.length ? candidates : null)
       if (!video && !images) throw new Error("tidak ada media")
       return { title: d.title, author: d.author?.nickname || d.author?.unique_id, video, images, music: absTikwm(d.music || d.music_info?.play) }
     }
@@ -26,8 +28,11 @@ const providers = (url) => [
       const res = await getJson(`https://api.siputzx.my.id/api/d/tiktok/v2?url=${encodeURIComponent(url)}`)
       const d = res?.status && res.data
       if (!d) throw new Error("respon tidak valid")
-      const images = Array.isArray(d.images) && d.images.length ? d.images.map((i) => i?.url || i).filter(Boolean) : null
-      const video = images ? null : (d.no_watermark_link_hd || d.no_watermark_link || d.watermark_link)
+      const imgs = Array.isArray(d.images) ? d.images.map((i) => i?.url || i).filter((x) => typeof x === "string" && x) : []
+      const images = imgs.length ? imgs : null
+      // Beberapa kandidat: kalau link HD mati, link standar dicoba dulu
+      const candidates = [d.no_watermark_link_hd, d.no_watermark_link, d.watermark_link].filter(Boolean)
+      const video = images ? null : (candidates.length ? candidates : null)
       if (!video && !images) throw new Error("tidak ada media")
       return { title: d.text || d.title, video, images, music: d.music_link }
     }
@@ -54,7 +59,20 @@ const providers = (url) => [
   }
 ]
 
-const toBuffer = async (src) => (Buffer.isBuffer(src) ? src : fetchBuffer(src, { headers: { Referer: "https://www.tiktok.com/" } }))
+// src: Buffer | url | [url, url cadangan, ...]
+const toBuffer = async (src) => {
+  if (Buffer.isBuffer(src)) return src
+  const list = Array.isArray(src) ? src : [src]
+  let lastErr
+  for (const u of list) {
+    try {
+      return await fetchBuffer(u, { headers: { Referer: "https://www.tiktok.com/" } })
+    } catch (e) {
+      lastErr = e
+    }
+  }
+  throw lastErr || new Error("tidak ada link media")
+}
 
 module.exports = {
   name: "tiktok",

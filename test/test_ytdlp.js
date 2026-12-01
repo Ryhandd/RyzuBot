@@ -19,6 +19,9 @@ const { getYtdlp, ytdlpDownload } = require("../lib/downloader")
 const { isMp3 } = require("../lib/youtube")
 
 async function main() {
+  const tmpRoot = path.join(__dirname, "..", "tmp")
+  const listYtdlp = () => (fs.existsSync(tmpRoot) ? fs.readdirSync(tmpRoot).filter((f) => f.startsWith("ytdlp_")) : [])
+  const before = new Set(listYtdlp())
   const bin = await getYtdlp()
   if (!bin) {
     console.log("⏭️  yt-dlp tidak tersedia (offline?) — test dilewati")
@@ -42,12 +45,12 @@ async function main() {
 
   let failed = 0
   try {
-    const v = await ytdlpDownload(url, { audio: false, timeoutMs: 60_000 })
+    const v = await ytdlpDownload(url, { audio: false, timeoutMs: 60_000, allowGeneric: true })
     assert.ok(v.buffer.length > 1000)
     assert.equal(v.buffer.slice(4, 8).toString(), "ftyp")
     console.log("  ✅ download video →", v.ext, v.buffer.length, "byte")
 
-    const a = await ytdlpDownload(url, { audio: true, timeoutMs: 60_000 })
+    const a = await ytdlpDownload(url, { audio: true, timeoutMs: 60_000, allowGeneric: true })
     assert.ok(isMp3(a.buffer), "hasil audio bukan mp3")
     console.log("  ✅ download audio → mp3", a.buffer.length, "byte")
   } catch (e) {
@@ -57,7 +60,7 @@ async function main() {
     server.close()
     fs.rmSync(tmp, { recursive: true, force: true })
   }
-  const leftovers = fs.existsSync(path.join(__dirname, "..", "tmp")) ? fs.readdirSync(path.join(__dirname, "..", "tmp")).filter((f) => f.startsWith("ytdlp_")) : []
+  const leftovers = listYtdlp().filter((f) => !before.has(f))
   if (leftovers.length) { failed++; console.log("  ❌ file tmp tertinggal:", leftovers) }
   process.exit(failed ? 1 : 0)
 }

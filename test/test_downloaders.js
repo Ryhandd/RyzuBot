@@ -24,6 +24,8 @@ const FFMPEG = require("ffmpeg-static")
 
 // ─── Media contoh (dibuat dengan ffmpeg) ───────────────────────────────────
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ryzu-dl-"))
+// Fixture selalu dibersihkan, termasuk bila pembuatan fixture gagal
+process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true }) } catch (_) {} })
 function gen(name, args) {
   const out = path.join(tmp, name)
   const r = spawnSync(FFMPEG, ["-y", "-loglevel", "error", ...args, out])
@@ -66,10 +68,12 @@ axios.defaults.adapter = async (config) => {
 }
 
 // yt-search palsu
+const searches = []
 const _load = Module._load
 Module._load = function (req) {
   if (req === "yt-search") {
     return async (q) => {
+      searches.push(q)
       if (q && typeof q === "object" && q.videoId) return { title: "Lagu Tes", url: `https://youtube.com/watch?v=${q.videoId}`, videoId: q.videoId, seconds: 200, timestamp: "3:20" }
       if (/tidakada/.test(q)) return { videos: [] }
       return { videos: [{ title: "Kokoronashi", url: "https://youtube.com/watch?v=AAAAAAAAAAA", videoId: "AAAAAAAAAAA", seconds: 250, timestamp: "4:10" }] }
@@ -161,6 +165,16 @@ async function main() {
     await tiktok.execute(ctx)
     assert.equal(sent.filter((s) => s.image).length, 1)
     assert.match(replies[replies.length - 1], /1 dari 3/)
+  })
+
+  await test("siputzx v2: link HD mati → pakai link standar; images [null] → video", async () => {
+    route("tikwm.com/api", () => ok({ code: -1 }))
+    route("api/d/tiktok/v2", () => ok({ status: true, data: { images: [null], no_watermark_link_hd: "https://hd.test/v.mp4", no_watermark_link: "https://sd.test/v.mp4" } }))
+    route("hd.test", () => ({ status: 404, data: "" }))
+    route("sd.test", () => ok(MP4, { "content-type": "video/mp4" }))
+    const { ctx, sent } = makeCtx("tt", TT)
+    await tiktok.execute(ctx)
+    assert.ok(sent[0]?.video, "video standar tidak terkirim")
   })
 
   await test("tikwm error → fallback siputzx v2", async () => {
@@ -316,6 +330,7 @@ async function main() {
     const a = sent.find((s) => s.audio)
     assert.ok(a && isMp3(a.audio))
     assert.match(replies.join("\n"), /GUMI/)
+    assert.ok(searches.includes("GUMI - Kokoronashi"), "query YouTube bukan dari metadata Spotify: " + JSON.stringify(searches))
   })
 
   await test(".spotify host palsu tidak di-request (SSRF)", async () => {
@@ -335,6 +350,28 @@ async function main() {
       assert.match(replies[0], /tidak valid/)
     }
     assert.equal(calls.length, 0)
+  })
+
+  console.log("\n🔐 yt-dlp auto-download")
+  await test("checksum SHA-256 tidak cocok → binary tidak dipasang", async () => {
+    const { getYtdlp } = require("../lib/downloader")
+    const binFile = path.join(__dirname, "..", "bin", process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp")
+    if (fs.existsSync(binFile)) return // sudah terpasang di mesin ini, lewati
+    const env = { DIS: process.env.YTDLP_DISABLE, PATH: process.env.PATH, YP: process.env.YTDLP_PATH }
+    delete process.env.YTDLP_DISABLE; delete process.env.YTDLP_PATH; process.env.PATH = ""
+    try {
+      route("SHA2-256SUMS", () => ok("0000000000000000000000000000000000000000000000000000000000000000  yt-dlp_linux\n0000  yt-dlp.exe\n0000  yt-dlp_macos\n0000  yt-dlp_linux_aarch64\n"))
+      route("releases/latest/download/", () => ok(Buffer.from("fake-binary")))
+      const bin = await getYtdlp()
+      assert.equal(bin, null)
+      assert.ok(calls.some((u) => u.includes("SHA2-256SUMS")), "checksum tidak diperiksa")
+      assert.ok(!fs.existsSync(binFile), "binary palsu terpasang")
+      assert.ok(!fs.existsSync(binFile + ".part"))
+    } finally {
+      process.env.PATH = env.PATH
+      if (env.DIS !== undefined) process.env.YTDLP_DISABLE = env.DIS
+      if (env.YP !== undefined) process.env.YTDLP_PATH = env.YP
+    }
   })
 
   fs.rmSync(tmp, { recursive: true, force: true })

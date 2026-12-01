@@ -161,6 +161,9 @@ function buildCtx({ cmdName, text, isGroup, isCreator, sent, ryzu }) {
   }
 }
 
+// Command yang memang boleh diam (tambahkan di sini bila perlu, beri alasan)
+const SILENT_OK = new Set([])
+
 const SCENARIOS = [
   { label: "tanpa argumen (private)", text: "", isGroup: false, isCreator: false },
   { label: "dengan argumen (private)", text: "test", isGroup: false, isCreator: false },
@@ -239,7 +242,10 @@ async function main() {
       if (!VERBOSE) console.log = console.error = console.warn = () => {}
       try {
         await withTimeout(Promise.resolve().then(() => mod.execute(ctx)), TIMEOUT_MS)
-        if (sent.length === 0) row.notes.push(`[${sc.label}] tidak ada balasan sama sekali`)
+        if (sent.length === 0 && !SILENT_OK.has(sc.cmdName)) {
+          row.ok = false
+          row.notes.push(`[${sc.label}] GAGAL: tidak ada balasan sama sekali`)
+        }
       } catch (e) {
         if (isNetError(e)) {
           row.notes.push(`[${sc.label}] error jaringan tidak ditangani (user lihat "❌ Error: ...")`)

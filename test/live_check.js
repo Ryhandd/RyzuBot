@@ -52,11 +52,13 @@ async function main() {
 
   // YouTube: tiap provider (audio)
   const { buildProviders } = require("../lib/youtube")
-  for (const p of buildProviders(YT_URL, true)) {
-    await check(".ytmp3", p.name, async () => {
-      const r = await p.run()
-      return `mp3 ${(r.buffer.length / 1024).toFixed(0)} KB ${r.title || ""}`
-    })
+  for (const audio of [true, false]) {
+    for (const p of buildProviders(YT_URL, audio)) {
+      await check(audio ? ".ytmp3" : ".ytmp4", p.name, async () => {
+        const r = await p.run()
+        return `${audio ? "mp3" : "mp4"} ${(r.buffer.length / 1024).toFixed(0)} KB ${r.title || ""}`
+      })
+    }
   }
   await check(".play", "yt-search", async () => {
     const r = await require("yt-search")("kokoronashi")
@@ -79,8 +81,8 @@ async function main() {
     [".ss", "thum.io", () => get("https://image.thum.io/get/width/400/https://google.com", { responseType: "arraybuffer" }), (d) => d.byteLength > 1000],
     [".pinterest", "bing images", () => get("https://www.bing.com/images/search?q=kucing"), (d) => String(d).length > 1000],
     [".say", "google tts", () => get("https://translate.google.com/translate_tts?ie=UTF-8&q=halo&tl=id&client=tw-ob", { responseType: "arraybuffer" }), (d) => d.byteLength > 500],
-    [".ig", "siputzx fastdl", () => get("https://api.siputzx.my.id/api/d/fastdl?url=" + encodeURIComponent("https://www.instagram.com/p/CgK7Hh_O7j_/")), (d) => d.status],
-    [".fb", "siputzx facebook", () => get("https://api.siputzx.my.id/api/d/facebook?url=" + encodeURIComponent("https://www.facebook.com/watch/?v=1015321325432543")), (d) => d.status],
+    ...["savefrom", "sssinstagram", "igram", "fastdl"].map((ep) => [".ig", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.instagram.com/p/CgK7Hh_O7j_/")), (d) => d.status]),
+    ...["savefrom", "facebook"].map((ep) => [".fb", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.facebook.com/watch/?v=1015321325432543")), (d) => d.status]),
     [".brat", "siputzx brat", () => get("https://api.siputzx.my.id/api/m/brat?text=halo", { responseType: "arraybuffer" }), (d) => d.byteLength > 500]
   ]
   if (process.env.VELIXS_KEY) simple.push([".translate", "velixs translate", () => get("https://api.velixs.com/google-translate?text=hello&to=id&apikey=" + process.env.VELIXS_KEY), (d) => d])

@@ -86,11 +86,19 @@ module.exports = {
 
     // 5️⃣ Cadangan terakhir: yt-dlp langsung (tanpa API pihak ketiga)
     if (!dlUrl) {
+      let r = null
       try {
-        const r = await ytdlpDownload(link, { audio: false, timeoutMs: 120000 })
-        return ryzu.sendMessage(from, { video: r.buffer, mimetype: "video/mp4", caption: `✅ *Instagram Downloader*` }, { quoted: msg })
+        r = await ytdlpDownload(link, { audio: false, timeoutMs: 120000 })
       } catch (e) {
         console.error("IG yt-dlp failed:", e.message)
+      }
+      if (r) {
+        try {
+          return await ryzu.sendMessage(from, { video: r.buffer, mimetype: "video/mp4", caption: `✅ *Instagram Downloader*` }, { quoted: msg })
+        } catch (err) {
+          console.error(err)
+          return reply("❌ Gagal mengirim media.")
+        }
       }
     }
 
