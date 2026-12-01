@@ -382,12 +382,12 @@ async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
   if (USE_BUTTONS()) {
     try {
       const notes = m.sections.flatMap(([, rows]) => rows.filter(([cmd]) => !cmd).map(([, info]) => info))
-      const sent = await sendInteractive(ryzu, from, {
+      // Kartu ini tidak menampilkan nomor, jadi tidak didaftarkan untuk balas angka
+      await sendInteractive(ryzu, from, {
         body: `*${m.title.toUpperCase()}*\n${m.intro}${notes.length ? `\n\n${notes.join('\n')}` : ''}\n\nKetuk *Pilih Menu*, pilih satu, lalu kirim.`,
         footer: `${BOT_NAME} • ketik ${prefix}menu untuk kembali`,
         buttons: [btn.list('Pilih Menu', sections)]
       }, { quoted: msg })
-      picker.register(sent?.key?.id, { options })
       return true
     } catch (e) {
       console.error('[MENU] Tombol Pilih Menu gagal, pakai teks:', e.message)

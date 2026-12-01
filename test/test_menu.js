@@ -151,7 +151,8 @@ async function main() {
     assert.strictEqual(byTitle[".chess"], ".chess 1000")
     assert.strictEqual(byTitle[".tictactoe"], ".menu cara tictactoe @lawan")
     assert.strictEqual(byTitle[".ww start"], ".ww start")
-    assert.strictEqual(picker.pickByNumber(sock.relayed[0].opts.messageId, "1"), ".tebakgambar")
+    // kartu tombol tidak menampilkan nomor → angka tidak menjalankan apa pun
+    assert.strictEqual(picker.pickByNumber(sock.relayed[0].opts.messageId, "1"), null)
   })
 
   await check("tombol kategori gagal → daftar bernomor yang bisa dibalas angka", async () => {
