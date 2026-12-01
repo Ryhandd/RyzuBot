@@ -308,6 +308,15 @@ const QUICK = {
   'chess <elo>': { run: 'chess 1000', note: 'ELO 1000' }
 }
 
+/** "addmoney / setmoney @tag <jumlah>" → ["addmoney @tag <jumlah>", "setmoney @tag <jumlah>"]:
+ *  isian di bentuk terakhir juga berlaku untuk alias sebelumnya yang polos. */
+function expandParts(cmd) {
+  const parts = cmd.split(' / ')
+  const last = parts[parts.length - 1].split(' ')
+  const shared = last.slice(parseCommand(parts[parts.length - 1]).name.split(' ').length).join(' ')
+  return parts.map((p) => (shared && !p.includes(' ') ? `${p} ${shared}` : p))
+}
+
 /** Seksi untuk tombol "Pilih Menu": perintah tanpa isian langsung jalan,
  *  yang butuh isian menampilkan cara pakainya. */
 function buildPickerSections(key, prefix) {
@@ -317,8 +326,11 @@ function buildPickerSections(key, prefix) {
     const out = []
     for (const [cmd, info] of rows) {
       if (!cmd) continue
-      for (const part of cmd.split(' / ')) {
-        const { name, needsArgs } = parseCommand(part)
+      for (const part of expandParts(cmd)) {
+        const parsed = parseCommand(part)
+        const { name } = parsed
+        // Perintah khusus owner tidak dijalankan langsung dari tombol
+        const needsArgs = parsed.needsArgs || /owner/i.test(title)
         const quick = QUICK[part]
         const id = quick ? `${prefix}${quick.run}` : needsArgs ? `${prefix}menu cara ${part}` : `${prefix}${part}`
         if (seen.has(id)) continue
@@ -336,7 +348,7 @@ function findCommand(part) {
   for (const m of Object.values(MENU)) {
     for (const [, rows] of m.sections) {
       for (const [cmd, info] of rows) {
-        if (cmd && cmd.split(' / ').includes(part)) return { part, info }
+        if (cmd && expandParts(cmd).includes(part)) return { part, info }
       }
     }
   }
@@ -378,7 +390,11 @@ async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
       console.error('[MENU] Tombol Pilih Menu gagal, pakai teks:', e.message)
     }
   }
-  await reply(getSubMenuText(sub, prefix))
+  // Cadangan tanpa tombol: daftar bernomor, bisa dibalas angka
+  let n = 0
+  const body = sections.map((sec) => `*${sec.title}*\n${sec.rows.map((r) => `${++n}. ${r.title} — ${r.description}`).join('\n')}`).join('\n\n')
+  const sent = await reply(`*${m.title.toUpperCase()}*\n${m.intro}\n\n${body}\n\nBalas pesan ini dengan nomornya untuk memilih.\n${FOOTER(prefix)}`)
+  picker.register(sent?.key?.id, { options })
   return true
 }
 
@@ -437,7 +453,7 @@ Waktu   : ${now.format('DD/MM/YYYY HH:mm')} WIB`
             }])
           ]
         }, { quoted: msg })
-        picker.register(sent?.key?.id, { options })
+        picker.register(sent?.key?.id, { options: options.filter((o) => !o.cmd.endsWith(' all')) })
         return
       } catch (e) {
         console.error('[MENU] Tombol gagal, pakai kartu teks:', e.message)

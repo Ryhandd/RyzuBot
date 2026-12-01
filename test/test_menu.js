@@ -93,11 +93,12 @@ async function main() {
     assert.ok(body.split("\n").length <= 10, "pesan .menu harus pendek")
   })
 
-  await check("balas angka ke pesan tombol → .menu games", async () => {
+  await check("balas angka ke pesan tombol → nomor sama dengan urutan di daftar", async () => {
     const sock = makeSock()
     await menu.execute(ctx(sock))
     const id = sock.relayed[0].opts.messageId
-    assert.strictEqual(picker.pickByNumber(id, "3"), ".menu games")
+    assert.strictEqual(picker.pickByNumber(id, "1"), ".menu rpg")
+    assert.strictEqual(picker.pickByNumber(id, "2"), ".menu games")
     assert.strictEqual(picker.pickByNumber(id, "99"), null)
     assert.strictEqual(picker.pickByNumber("TIDAKADA", "1"), null)
   })
@@ -151,6 +152,28 @@ async function main() {
     assert.strictEqual(byTitle[".tictactoe"], ".menu cara tictactoe @lawan")
     assert.strictEqual(byTitle[".ww start"], ".ww start")
     assert.strictEqual(picker.pickByNumber(sock.relayed[0].opts.messageId, "1"), ".tebakgambar")
+  })
+
+  await check("tombol kategori gagal → daftar bernomor yang bisa dibalas angka", async () => {
+    const c = ctx(makeSock({ relayFails: true }), { args: ["games"] })
+    await menu.execute(c)
+    assert.strictEqual(c.replies.length, 1)
+    assert.ok(c.replies[0].includes("1. .tebakgambar"), c.replies[0].slice(0, 200))
+    assert.ok(c.replies[0].includes("Balas pesan ini dengan nomornya"))
+    assert.strictEqual(picker.pickByNumber("REPLY1", "1"), ".tebakgambar")
+  })
+
+  await check("alias tanpa isian ikut isian bersama (addmoney / setmoney @tag <jumlah>), owner tidak langsung jalan", async () => {
+    const rows = menu.buildPickerSections("admin", ".").flatMap((sec) => sec.rows)
+    const byTitle = Object.fromEntries(rows.map((r) => [r.title, r.id]))
+    assert.strictEqual(byTitle[".addmoney"], ".menu cara addmoney @tag <jumlah>")
+    assert.strictEqual(byTitle[".setmoney"], ".menu cara setmoney @tag <jumlah>")
+    assert.ok(byTitle[".addexp"].startsWith(".menu cara addexp "))
+    assert.ok(byTitle[".addlevel"].startsWith(".menu cara addlevel "))
+    assert.ok(byTitle[".listpremium"].startsWith(".menu cara "))
+    const c = ctx(makeSock(), { args: ["cara", "addmoney", "@tag", "<jumlah>"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("Ketik: .addmoney @tag <jumlah>"), c.replies[0])
   })
 
   await check(".menu cara <perintah> → cara pakai singkat", async () => {
