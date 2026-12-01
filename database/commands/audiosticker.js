@@ -2,8 +2,9 @@
  * .sa — Native WhatsApp Sound Sticker Command
  *
  * Membuat satu pesan Sound Sticker native WhatsApp (bukan stiker + audio terpisah):
- * - Video (≤5 detik, wajib memiliki audio) → langsung diproses menjadi animated Sound Sticker
- * - Foto → disimpan sebagai pending, lalu pasangkan dengan audio (≤10 detik) via .sa
+ * - Video (wajib memiliki audio) → langsung diproses menjadi animated Sound Sticker
+ * - Foto → disimpan sebagai pending, lalu pasangkan dengan audio via .sa
+ * - Video/audio lebih dari 25 detik otomatis dipotong ke 25 detik pertama
  * - Reply pesan (quotedMessage) → mendukung foto, video, audio, dan document media
  *
  * .sacancel — Membatalkan pending pairing foto/audio
@@ -23,9 +24,9 @@ const { getStickerPack, getStickerAuthor } = require("../../lib/phone")
 
 // ── CONSTANTS ──
 const PAIRING_TIMEOUT_MS = 5 * 60 * 1000     // 5 menit
-const MAX_VIDEO_DURATION = 5                 // detik (toleransi kontainer 0.05s)
-const MAX_VIDEO_DURATION_TOLERANCE = 5.05
-const MAX_AUDIO_DURATION = 10                // detik
+const MAX_VIDEO_DURATION = 25                // detik; lebih panjang → dipotong otomatis
+const MAX_AUDIO_DURATION = 25                // detik; lebih panjang → dipotong otomatis
+const DURATION_TOLERANCE = 0.05              // toleransi kontainer
 const MAX_FILE_SIZE = 16 * 1024 * 1024       // 16 MB
 const MAX_WEBP_BYTES = 480 * 1024            // optimasi animated WebP agar ringan
 const MAX_CONCURRENT_JOBS = 3
@@ -182,6 +183,8 @@ function convertVideoToWebP(inputPath, outputPath) {
     { fps: 15, quality: 75 },
     { fps: 12, quality: 55 },
     { fps: 10, quality: 40 },
+    { fps: 8, quality: 30 },
+    { fps: 6, quality: 25 },
   ]
 
   let lastErr = ""
@@ -232,6 +235,7 @@ function convertAudioToOpus(inputPath, outputPath) {
   for (const bitrate of bitrates) {
     const args = [
       "-y", "-i", inputPath,
+      "-t", String(MAX_AUDIO_DURATION),
       "-vn", "-sn", "-dn",
       "-map", "0:a:0",
       "-c:a", "libopus",
@@ -339,14 +343,15 @@ async function processVideoSoundSticker(ctx, videoBuffer) {
     if (!info.valid || !info.hasVideo) {
       return reply("❌ File video tidak valid atau rusak.")
     }
-    if (info.duration > MAX_VIDEO_DURATION_TOLERANCE) {
-      return reply("❌ Durasi video maksimal 5 detik untuk Sound Sticker. Video kamu terlalu panjang.")
-    }
     if (!info.hasAudio) {
       return reply("❌ Video ini tidak memiliki audio. Kirim video yang memiliki suara.")
     }
 
-    await reply("⏳ Memproses Sound Sticker dari video...")
+    await reply(
+      info.duration > MAX_VIDEO_DURATION + DURATION_TOLERANCE
+        ? `⏳ Video ${Math.round(info.duration)} detik, dipotong otomatis ke ${MAX_VIDEO_DURATION} detik pertama. Memproses Sound Sticker...`
+        : "⏳ Memproses Sound Sticker dari video..."
+    )
 
     convertVideoToWebP(videoPath, webpPath)
     const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
@@ -391,11 +396,11 @@ async function processPhotoAudioSoundSticker(ctx, photoBuffer, audioBuffer) {
     if (!audioInfo.valid || !audioInfo.hasAudio) {
       return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")
     }
-    if (audioInfo.duration > MAX_AUDIO_DURATION + 0.05) {
-      return reply(`❌ Durasi audio maksimal ${MAX_AUDIO_DURATION} detik untuk Sound Sticker (${Math.round(audioInfo.duration)}s).`)
-    }
-
-    await reply("⏳ Memproses Sound Sticker dari foto + audio...")
+    await reply(
+      audioInfo.duration > MAX_AUDIO_DURATION + DURATION_TOLERANCE
+        ? `⏳ Audio ${Math.round(audioInfo.duration)} detik, dipotong otomatis ke ${MAX_AUDIO_DURATION} detik pertama. Memproses Sound Sticker...`
+        : "⏳ Memproses Sound Sticker dari foto + audio..."
+    )
 
     convertImageToWebP(photoPath, webpPath)
     const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
@@ -570,10 +575,6 @@ module.exports = {
           safeUnlink(probePath)
           return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")
         }
-        if (info.duration > MAX_AUDIO_DURATION + 0.05) {
-          safeUnlink(probePath)
-          return reply(`❌ Durasi audio maksimal ${MAX_AUDIO_DURATION} detik untuk Sound Sticker (${Math.round(info.duration)}s).`)
-        }
 
         setPendingPairing(key, { type: "audio", filePath: probePath })
         return reply(
@@ -599,8 +600,9 @@ module.exports = {
     return reply(
       `🎵 *Sound Sticker (${prefix}sa)*\n\n` +
       `Buat satu pesan stiker WhatsApp bersuara (ketuk stiker untuk memutar suara):\n` +
-      `• Kirim atau reply *video* (≤5 detik, wajib bersuara) dengan *${prefix}sa*\n` +
-      `• Kirim atau reply *foto* dengan *${prefix}sa*, lalu kirim/reply *audio* (≤10 detik)\n\n` +
+      `• Kirim atau reply *video* (wajib bersuara) dengan *${prefix}sa*\n` +
+      `• Kirim atau reply *foto* dengan *${prefix}sa*, lalu kirim/reply *audio*\n` +
+      `• Maks ${MAX_VIDEO_DURATION} detik, lebih panjang dipotong otomatis\n\n` +
       `❌ Batalkan pairing: *${prefix}sacancel*`
     )
   },

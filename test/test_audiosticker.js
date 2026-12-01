@@ -8,8 +8,9 @@
  * 3. FFmpeg / FFprobe media processing nyata:
  *    - Video 3 detik dengan audio -> animated WebP (yuva420p, 512x512) + OGG/Opus
  *    - Video tepat 5 detik dengan audio -> lolos & terproses
- *    - Video 5.1 detik -> ditolak (batas 5 detik, tanpa auto-trim)
- *    - Video 10 detik -> ditolak
+ *    - Video 10 detik -> diterima utuh (batas 25 detik)
+ *    - Video 30 detik -> dipotong otomatis ke 25 detik & tetap terkirim
+ *    - Audio 30 detik -> dipotong otomatis ke 25 detik saat konversi Opus
  *    - Video tanpa audio -> ditolak dengan pesan tepat
  *    - Foto + MP3 -> static WebP + OGG/Opus
  *    - Foto + OGG -> static WebP + OGG/Opus
@@ -257,11 +258,12 @@ async function run() {
   const blackVid = path.join(TMP_TEST, "black.mp4")
   const vid3s = path.join(TMP_TEST, "vid3s.mp4")
   const vid5s = path.join(TMP_TEST, "vid5s.mp4")
-  const vid51s = path.join(TMP_TEST, "vid51s.mp4")
+  const vid30s = path.join(TMP_TEST, "vid30s.mp4")
   const vid10s = path.join(TMP_TEST, "vid10s.mp4")
   const vidSilent = path.join(TMP_TEST, "vid_silent.mp4")
   const mp3_3s = path.join(TMP_TEST, "aud3s.mp3")
   const ogg_3s = path.join(TMP_TEST, "aud3s.ogg")
+  const mp3_30s = path.join(TMP_TEST, "aud30s.mp3")
 
   genImage(portImg, { size: "200x400", color: "red" })
   genImage(landImg, { size: "400x200", color: "green" })
@@ -271,11 +273,12 @@ async function run() {
   genVideo(blackVid, { size: "320x320", duration: 2, withAudio: true, color: "black" })
   genVideo(vid3s, { size: "320x320", duration: 3, withAudio: true })
   genVideo(vid5s, { size: "320x320", duration: 5, withAudio: true })
-  genVideo(vid51s, { size: "320x320", duration: 5.3, withAudio: true })
+  genVideo(vid30s, { size: "320x320", duration: 30, withAudio: true })
   genVideo(vid10s, { size: "320x320", duration: 10, withAudio: true })
   genVideo(vidSilent, { size: "320x320", duration: 3, withAudio: false })
   genAudio(mp3_3s, { duration: 3, codec: "libmp3lame" })
   genAudio(ogg_3s, { duration: 3, codec: "libopus" })
+  genAudio(mp3_30s, { duration: 30, codec: "libmp3lame" })
 
   const outPortImg = path.join(TMP_TEST, "port_img.webp")
   const outLandImg = path.join(TMP_TEST, "land_img.webp")
@@ -390,19 +393,7 @@ async function run() {
     assert.strictEqual(sock.sent.filter(s => s.kind === "relay").length, 1)
   }, "Video exact 5s -> accepted & sent as native Sound Sticker")
 
-  // Video 5.3s (>5s) -> rejected without trimming
-  await checkAsync(async () => {
-    const sock = makeMockSock()
-    const buf = fs.readFileSync(vid51s)
-    const { ctx, replies } = makeCtx(sock, {
-      msg: { key: { id: "V51", remoteJid: "123@g.us" }, message: { videoMessage: { caption: ".sa", _mockBuf: buf, url: "m" } } },
-    })
-    await sa.execute(ctx)
-    assert.strictEqual(sock.sent.filter(s => s.kind === "relay").length, 0)
-    assert.ok(replies.some(r => r.includes("maksimal 5 detik")))
-  }, "Video > 5s (5.3s) -> rejected cleanly")
-
-  // Video 10s -> rejected
+  // Video 10s -> accepted (under 25s limit, no trim notice)
   await checkAsync(async () => {
     const sock = makeMockSock()
     const buf = fs.readFileSync(vid10s)
@@ -410,9 +401,31 @@ async function run() {
       msg: { key: { id: "V10", remoteJid: "123@g.us" }, message: { videoMessage: { caption: ".sa", _mockBuf: buf, url: "m" } } },
     })
     await sa.execute(ctx)
-    assert.strictEqual(sock.sent.filter(s => s.kind === "relay").length, 0)
-    assert.ok(replies.some(r => r.includes("maksimal 5 detik")))
-  }, "Video 10s -> rejected cleanly")
+    assert.strictEqual(sock.sent.filter(s => s.kind === "relay").length, 1)
+    assert.ok(!replies.some(r => r.includes("dipotong")))
+  }, "Video 10s -> accepted without trimming")
+
+  // Video 30s -> auto-trimmed to 25s and still sent
+  await checkAsync(async () => {
+    const sock = makeMockSock()
+    const buf = fs.readFileSync(vid30s)
+    const { ctx, replies } = makeCtx(sock, {
+      msg: { key: { id: "V30", remoteJid: "123@g.us" }, message: { videoMessage: { caption: ".sa", _mockBuf: buf, url: "m" } } },
+    })
+    await sa.execute(ctx)
+    assert.strictEqual(sock.sent.filter(s => s.kind === "relay").length, 1)
+    assert.ok(replies.some(r => r.includes("dipotong otomatis ke 25 detik")), "trim notice sent")
+  }, "Video 30s -> auto-trimmed to 25s & sent as native Sound Sticker")
+
+  // Audio 30s -> Opus output trimmed to 25s
+  await checkAsync(async () => {
+    const out = path.join(TMP_TEST, "aud30s_trim.ogg")
+    sa._internals.convertAudioToOpus(mp3_30s, out)
+    const d = sa._internals.probeMedia(out).duration
+    assert.ok(d > 24 && d <= 25.1, `trimmed duration ${d}`)
+    assert.strictEqual(sa._internals.MAX_AUDIO_DURATION, 25)
+    assert.strictEqual(sa._internals.MAX_VIDEO_DURATION, 25)
+  }, "Audio 30s -> trimmed to 25s on Opus conversion")
 
   // Video without audio -> rejected
   await checkAsync(async () => {
