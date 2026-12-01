@@ -17,6 +17,9 @@ const {
 
 const pino = require("pino")
 const chalk = require("chalk")
+const { logger, baileysLogger, getRecentErrors, getErrorCount } = require("./lib/logger")
+const log = logger("WA")
+const logSys = logger("SYS")
 const qrcode = require("qrcode-terminal")
 const readline = require("readline")
 
@@ -102,6 +105,8 @@ function startKeepAliveServer() {
         reconnects: reconnectCount,
         lastDisconnect: lastDisconnectCode,
         lastInboundAgo: lastInboundAt ? Math.floor((Date.now() - lastInboundAt) / 1000) : null,
+        errors: getErrorCount(),
+        lastErrors: getRecentErrors().slice(-5),
         time: new Date().toISOString()
       }))
     }
@@ -333,7 +338,9 @@ async function hapusSesiMongo() {
     await connect()
     await User.findByIdAndDelete("__sesi__")
     console.log(chalk.yellow("🗑️  Sesi MongoDB dihapus"))
-  } catch (_) {}
+  } catch (e) {
+    logger("MONGO").warn("Gagal menghapus backup sesi di MongoDB:", e)
+  }
 }
 
 // ── CLAIM INSTANCE (cegah 2 proses pakai sesi WhatsApp yang sama) ──
@@ -371,7 +378,8 @@ async function claimInstance(force = process.env.FORCE_TAKEOVER === "true" || pr
     instanceTimer.unref?.()
 
     return { busy: false, tookOver: !!(fresh && holder && holder.id !== INSTANCE_ID) }
-  } catch (_) {
+  } catch (e) {
+    logger("MONGO").warn("Cek instance ganda gagal, lanjut tanpa guard:", e.message)
     return null
   }
 }
@@ -444,11 +452,14 @@ async function connectToWhatsApp() {
     return null
   }
 
+  // Logger Baileys: dulu "silent" sehingga gagal dekripsi pesan tidak terlihat.
+  // Sekarang level error (atur via BAILEYS_LOG_LEVEL), ringkas & di-throttle.
+  const waLogger = baileysLogger()
   const ryzu = makeWASocket({
-    logger: pino({ level: "silent" }),
+    logger: waLogger,
     auth: {
       creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" }))
+      keys: makeCacheableSignalKeyStore(state.keys, waLogger)
     },
     cachedGroupMetadata,
     browser: ["Mac OS", "chrome", "121.0.6167.159"],
@@ -610,14 +621,25 @@ async function connectToWhatsApp() {
     
     // Proses semua pesan dalam upsert secara paralel
     const promises = m.messages.map(async (msg) => {
-      if (!msg?.message) return
+      if (!msg?.message) {
+        // Pesan masuk tapi isinya kosong = gagal didekripsi (sesi Signal
+        // pengirim rusak/kadaluarsa). Dulu dibuang diam-diam; sekarang dicatat
+        // (maks 1x/menit) supaya "bot tidak merespons" bisa dilacak.
+        if (msg?.messageStubType === 2) { // WAMessageStubType.CIPHERTEXT
+          log.throttle("warn", "undecryptable", 60 * 1000,
+            `Pesan tidak bisa didekripsi dari ${msg.key?.participant || msg.key?.remoteJid || "?"}` +
+            (msg.messageStubParameters?.[0] ? ` (${msg.messageStubParameters[0]})` : ""))
+        }
+        return
+      }
       try {
         await ryzuHandler(ryzu, { ...m, messages: [msg] })
       } catch (e) {
-        if (e.message && (e.message.includes("No sessions") || e.message.includes("Session") || e.message.includes("bad mac"))) {
-          console.warn(chalk.yellow("⚠️ Signal Session notice:"), e.message)
+        const text = String(e?.message || e)
+        if (/No sessions|Session|bad mac/i.test(text)) {
+          log.throttle("warn", "signal-session", 60 * 1000, `Signal session: ${text}`)
         } else {
-          console.error(chalk.red("❌ Handler crash:"), e.message)
+          log.error(`Handler crash (chat=${msg.key?.remoteJid}):`, e)
         }
       }
     })
@@ -649,15 +671,21 @@ process.on("SIGTERM", () => gracefulShutdown("SIGTERM"))
 
 process.on("unhandledRejection", (reason) => {
   const msg = String(reason?.message || reason)
-  if (/No sessions|bad mac|Session error/i.test(msg)) return
-  console.error(chalk.red("⚠️ Unhandled Rejection:"), reason)
+  // Error sesi Signal sering & biasanya pulih sendiri: tetap dicatat, tapi
+  // maksimal 1x per 5 menit (dulu dibuang total sehingga tidak terlacak).
+  if (/No sessions|bad mac|Session error/i.test(msg)) {
+    logSys.throttle("warn", "rejection-session", 5 * 60 * 1000, `Unhandled rejection (sesi Signal): ${msg}`)
+    return
+  }
+  // Error identik berulang (mis. timeout API yang sama) diringkas per menit.
+  logSys.throttle("error", `rejection:${msg.slice(0, 120)}`, 60 * 1000, "Unhandled rejection:", reason instanceof Error ? reason : msg)
 })
 
 process.on("uncaughtException", (err) => {
-  console.error(chalk.red("⚠️ Uncaught Exception:"), err)
+  logSys.error("Uncaught exception:", err)
 })
 
 connectToWhatsApp().catch((e) => {
-  console.error(chalk.red("❌ Gagal memulai bot:"), e)
+  logSys.error("Gagal memulai bot:", e)
   setTimeout(() => connectToWhatsApp().catch(() => {}), 5000)
 })
