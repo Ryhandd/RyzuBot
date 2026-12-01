@@ -396,7 +396,7 @@ Waktu   : ${now.format('DD/MM/YYYY HH:mm')} WIB`
 
     // Cadangan tanpa tombol: kartu teks, foto bot sebagai preview (bukan file)
     try {
-      const externalAdReply = { title: BOT_NAME, body: `Halo, ${nama}`, mediaType: 1, renderLargerThumbnail: false, sourceUrl: 'https://wa.me/628971614687' }
+      const externalAdReply = { title: BOT_NAME, body: `Halo, ${nama}`, mediaType: 1, renderLargerThumbnail: false, sourceUrl: `https://wa.me/${(process.env.OWNER_CONTACT || '628971614687').replace(/[^0-9]/g, '')}` }
       if (thumb) externalAdReply.thumbnail = thumb
       const list = CATEGORIES.map((c, i) => `${i + 1}. ${c.label}`).join('\n')
       const card = await ryzu.sendMessage(from, {

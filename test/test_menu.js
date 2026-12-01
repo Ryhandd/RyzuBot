@@ -9,6 +9,8 @@
 
 process.env.SMOKE_TEST = "1"
 process.env.MENU_STYLE = "buttons" // tes tombol; mode teks dites terpisah di bawah
+process.env.OWNER_NAME = "Rayhand"
+process.env.OWNER_CONTACT = "628971614687"
 const assert = require("assert")
 const fs = require("fs")
 const path = require("path")
