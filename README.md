@@ -153,9 +153,31 @@ Binary yt-dlp resmi diunduh otomatis ke `./bin` saat pertama dipakai. Env opsion
 
 ```env
 YTDLP_PATH=          # pakai binary yt-dlp sendiri
-YTDLP_COOKIES=       # path cookies.txt jika YouTube minta "Sign in to confirm you're not a bot"
+YTDLP_COOKIES=       # path cookies.txt (default: ./cookies.txt di folder bot, dipakai otomatis bila ada)
+YTDLP_PROXY=         # opsional, mis. socks5://user:pass@host:1080 (proxy residensial)
 YTDLP_AUTO_DOWNLOAD= # isi 0 untuk mematikan unduh otomatis
 ```
+
+### YouTube error "Sign in to confirm you're not a bot"
+YouTube memblokir IP server/VPS (datacenter). Agar `.ytmp3` / `.ytmp4` / `.play` jalan, bot butuh **cookies akun YouTube + deno**:
+
+1. **Pakai akun Google cadangan** (bukan akun utama, ada risiko kena limit/ban).
+2. Di PC, buka **Firefox** → login YouTube dengan akun itu → buka satu video sampai bisa diputar.
+   Lalu buka jendela **Private/Incognito baru**, login di sana, buka `youtube.com/robots.txt`, export cookies, lalu **tutup jendela private** (supaya cookies tidak langsung diganti YouTube).
+3. Export cookies ke format Netscape `cookies.txt`, paling aman langsung pakai yt-dlp di PC:
+   ```bash
+   yt-dlp --cookies-from-browser firefox --cookies cookies.txt --skip-download "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+   ```
+   (Chrome/Edge versi baru tidak bisa dibaca yt-dlp, pakai Firefox. Hindari ekstensi "cookies.txt" yang tidak jelas karena ada yang terbukti malware.)
+4. Upload `cookies.txt` ke folder bot (sejajar `index.js`), mis. `scp cookies.txt root@server:/opt/ryzubot/RyzuBot/`.
+   File ini sudah di-`.gitignore`, **jangan dibagikan**, isinya sama dengan login akun.
+5. Pasang **deno** di server (dipakai yt-dlp untuk memecahkan tantangan JavaScript YouTube):
+   ```bash
+   apt install -y unzip && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
+   ```
+6. Update yt-dlp lalu tes: `./bin/yt-dlp -U && npm run test:live`, lalu restart bot.
+
+Cookies biasanya **kedaluwarsa ±2 minggu** atau saat akun logout. Kalau error muncul lagi, ulangi langkah 2–4.
 
 ---
 

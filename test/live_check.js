@@ -69,11 +69,16 @@ async function main() {
   // API lain (cukup cek respons)
   const simple = [
     [".cuaca", "wttr.in", () => get("https://wttr.in/Jakarta?format=j1"), (d) => d.current_condition],
+    [".cuaca", "open-meteo (cadangan)", async () => ({ status: 200, data: await require("../database/commands/cuaca.js").fromOpenMeteo("Jakarta") }), (d) => d.suhu !== undefined],
     [".kurs", "open.er-api.com", () => get("https://open.er-api.com/v6/latest/USD"), (d) => d.rates?.IDR],
     [".kamus", "dictionaryapi.dev", () => get("https://api.dictionaryapi.dev/api/v2/entries/en/hello"), (d) => Array.isArray(d)],
+    [".kamus", "wiktionary (cadangan)", async () => ({ status: 200, data: await require("../database/commands/kamus.js").fromWiktionary("hello") }), (d) => d.meanings.length],
     [".genshin", "genshin.jmp.blue", () => get("https://genshin.jmp.blue/characters"), (d) => Array.isArray(d)],
+    [".genshin", "github data (cadangan)", () => get("https://raw.githubusercontent.com/genshindev/api/master/assets/data/characters/albedo/en.json"), (d) => d.name],
     [".waifu", "waifu.im", () => get("https://api.waifu.im/images?included_tags=waifu"), (d) => d.images || d.items],
+    [".waifu", "waifu.pics (cadangan)", () => get("https://api.waifu.pics/sfw/waifu"), (d) => d.url],
     [".nekosia", "nekosia.cat", () => get("https://api.nekosia.cat/api/v1/images/catgirl"), (d) => d.success !== false],
+    [".nekosia", "nekos.best (cadangan)", () => get("https://nekos.best/api/v2/neko?amount=1"), (d) => d.results?.[0]?.url],
     [".meme", "meme-api.com", () => get("https://meme-api.com/gimme/indonesia"), (d) => d.url],
     [".tebakgender", "genderize.io", () => get("https://api.genderize.io/?name=andi"), (d) => "gender" in d],
     [".qr", "qrserver.com", () => get("https://api.qrserver.com/v1/create-qr-code/?data=test", { responseType: "arraybuffer" }), (d) => d.byteLength > 100],
@@ -93,6 +98,13 @@ async function main() {
       return `HTTP ${res.status}`
     })
   }
+
+  // Status yt-dlp untuk YouTube
+  const { cookiesFile } = require("../lib/downloader")
+  const { spawnSync } = require("child_process")
+  const deno = spawnSync("deno", ["--version"]).status === 0
+  console.log(`\nℹ️  yt-dlp YouTube: cookies.txt ${cookiesFile() ? "✅ " + cookiesFile() : "❌ belum ada"}, deno ${deno ? "✅" : "❌ belum terpasang"}`)
+  if (!cookiesFile() || !deno) console.log("   Server datacenter biasanya butuh keduanya agar .ytmp3/.ytmp4 jalan. Lihat README bagian YouTube.")
 
   const bad = rows.filter((r) => !r.ok)
   const groupsDown = [...new Set(rows.map((r) => r.group))].filter((g) => rows.filter((r) => r.group === g).every((r) => !r.ok))

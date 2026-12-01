@@ -119,10 +119,18 @@ ${matched.map(t => `${t.name} (${t.slug})`).join('\n') || '-'}
 
       await reply(`⏳ Mengambil ${options.count} waifu...`)
 
-      const res = await axios.get(apiUrl)
-      
-      if (res.data && res.data.items && res.data.items.length > 0) {
-        const imagesToSend = res.data.items
+      // waifu.im kadang mati / domain tidak bisa di-resolve → cadangan waifu.pics
+      let items = []
+      try {
+        const res = await axios.get(apiUrl, { timeout: 20000 })
+        items = res.data?.items || []
+      } catch (e) {
+        console.warn('[WAIFU] waifu.im gagal, pakai waifu.pics:', e.message)
+        items = await waifuPicsFallback(options)
+      }
+
+      if (items.length > 0) {
+        const imagesToSend = items
 
         for (const img of imagesToSend) {
           await ryzu.sendMessage(from, {
@@ -235,7 +243,24 @@ const parseSmart = (args) => {
   return options
 }
 
+// Cadangan: api.waifu.pics (gratis, tanpa key). Tidak mendukung filter tag/orientasi.
+const waifuPicsFallback = async (options) => {
+  const type = options.isNsfw === 'True' ? 'nsfw' : 'sfw'
+  const category = options.tags.includes('maid') && type === 'sfw' ? 'waifu' : 'waifu'
+  const out = []
+  for (let i = 0; i < options.count; i++) {
+    try {
+      const r = await axios.get(`https://api.waifu.pics/${type}/${category}`, { timeout: 15000 })
+      if (r.data?.url) out.push({ url: r.data.url, fallback: true, isNsfw: type === 'nsfw' })
+    } catch (_) {
+      break
+    }
+  }
+  return out
+}
+
 const makeCaption = (img) => {
+  if (img.fallback) return `✨ *RANDOM WAIFU* ✨\n🔞 *NSFW:* ${img.isNsfw ? 'Yes 🔞' : 'No ❇️'}\n_(sumber cadangan: waifu.pics)_`
   const tagsList = img.tags?.map(t => t.name).join(', ') || '-'
   return `✨ *WAIFU.IM RANDOM IMAGE* ✨
 ━━━━━━━━━━━━━━━━━━━━
