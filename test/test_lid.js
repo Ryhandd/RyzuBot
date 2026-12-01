@@ -8,7 +8,7 @@
  * Bagian 1: unit test lib/jid.js
  * Bagian 2: end-to-end ryzu.js dengan socket Baileys palsu di grup mode LID
  *
- * Jalankan: npm run test:lid
+ * Jalankan: node test/test_lid.js
  */
 
 "use strict"
