@@ -31,3 +31,14 @@ assert(!out.some((l) => l.includes("info biasa")))
 assert.strictEqual(getErrorCount(), 2)
 assert.strictEqual(getRecentErrors()[0].tag, "TEST")
 console.log("✅ test_logger lulus")
+
+// BAILEYS_LOG_LEVEL=debug tetap tercetak walau LOG_LEVEL default (info)
+{
+  const out2 = []
+  process.env.BAILEYS_LOG_LEVEL = "debug"
+  const o = console.log
+  console.log = (...a) => out2.push(a.join(" "))
+  try { baileysLogger().debug({}, "debug baileys") } finally { console.log = o }
+  assert(out2.some((l) => l.includes("debug baileys")), "BAILEYS_LOG_LEVEL harus dihormati")
+  console.log("✅ BAILEYS_LOG_LEVEL lulus")
+}

@@ -17,7 +17,7 @@ const {
 
 const pino = require("pino")
 const chalk = require("chalk")
-const { logger, baileysLogger, getRecentErrors, getErrorCount } = require("./lib/logger")
+const { logger, baileysLogger, getErrorCount } = require("./lib/logger")
 const log = logger("WA")
 const logSys = logger("SYS")
 const qrcode = require("qrcode-terminal")
@@ -105,8 +105,9 @@ function startKeepAliveServer() {
         reconnects: reconnectCount,
         lastDisconnect: lastDisconnectCode,
         lastInboundAgo: lastInboundAt ? Math.floor((Date.now() - lastInboundAt) / 1000) : null,
+        // Hanya jumlah: detail error (nomor/chat/args) tidak dibuka ke
+        // endpoint publik. Detailnya ada di log (journalctl).
         errors: getErrorCount(),
-        lastErrors: getRecentErrors().slice(-5),
         time: new Date().toISOString()
       }))
     }

@@ -217,7 +217,10 @@ async function init() {
         global.rpg = JSON.parse(fs.readFileSync(dbPath))
         logBoot.info(`Loaded ${Object.keys(global.rpg).length} users dari ${dbPath}`)
       } catch (err) {
-        logBoot.error(`${dbPath} rusak/tidak bisa dibaca, mulai dengan data kosong:`, err.message)
+        // Amankan file asli dulu supaya tidak tertimpa data kosong saat saveRPG.
+        const backup = `${dbPath}.corrupt-${Date.now()}`
+        try { fs.copyFileSync(dbPath, backup) } catch (_) {}
+        logBoot.error(`${dbPath} rusak/tidak bisa dibaca, salinan disimpan di ${backup}, mulai dengan data kosong:`, err.message)
       }
     }
   }
@@ -259,7 +262,9 @@ function notifyOwner(text, key) {
   const now = Date.now()
   if (now - (ownerNotified.get(key) || 0) < 10 * 60 * 1000) return
   ownerNotified.set(key, now)
-  if (ownerNotified.size > 200) ownerNotified.clear()
+  if (ownerNotified.size > 200) {
+    for (const [k, t] of ownerNotified) if (now - t >= 10 * 60 * 1000) ownerNotified.delete(k)
+  }
   ownerSock.sendMessage(jid, { text }).catch((e) => logCmd.warn("Gagal kirim notifikasi error ke owner:", e.message))
 }
 
