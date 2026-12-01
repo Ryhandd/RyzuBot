@@ -8,6 +8,7 @@
 "use strict"
 
 process.env.SMOKE_TEST = "1"
+process.env.MENU_STYLE = "buttons" // tes tombol; mode teks dites terpisah di bawah
 const assert = require("assert")
 const fs = require("fs")
 const path = require("path")
@@ -199,27 +200,76 @@ async function main() {
     assert.ok(out.length < 60 * 1024)
   })
 
+  await check("MENU_STYLE=text → tanpa tombol, kartu teks", async () => {
+    process.env.MENU_STYLE = "text"
+    try {
+      const sock = makeSock()
+      await menu.execute(ctx(sock))
+      assert.strictEqual(sock.relayed.length, 0)
+      assert.ok(sock.sent[0].content.text.includes("1. Semua Menu"))
+    } finally {
+      process.env.MENU_STYLE = "buttons"
+    }
+  })
+
   await check("pilihan dari daftar (respon native flow) dijalankan ryzu.js", async () => {
-    const handler = require(path.join(ROOT, "ryzu.js"))
-    const sock = makeSock()
-    sock.groupMetadata = async () => ({ id: GROUP, subject: "Tes", participants: [{ id: BOT, admin: "admin" }, { id: USER }] })
-    const full = new Proxy(sock, { get: (t, p) => (p in t ? t[p] : (p === "then" || typeof p === "symbol") ? undefined : async () => {}) })
-    await handler(full, {
-      type: "notify",
-      messages: [{
-        key: { id: "RESP1", remoteJid: GROUP, participant: USER, fromMe: false },
-        pushName: "Tester",
-        messageTimestamp: Math.floor(Date.now() / 1000),
-        message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "single_select", paramsJson: JSON.stringify({ id: ".menu games" }) } } }
-      }]
-    })
-    const texts = sock.sent.map((s) => s.content.text || "")
-    assert.ok(texts.some((t) => t.includes("GAMES")), "isi menu games terkirim")
-    assert.ok(sock.relayed.length === 1, "daftar Pilih Game terkirim")
+    // Jalankan ryzu.js di proses terpisah dengan folder kerja sementara dan
+    // tanpa MongoDB, supaya tes tidak pernah menyentuh database asli.
+    const os = require("os")
+    const { spawnSync } = require("child_process")
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ryzu-menu-"))
+    const realDb = path.join(ROOT, "database", "userRPG.json")
+    const stamp = () => (fs.existsSync(realDb) ? String(fs.statSync(realDb).mtimeMs) : "none")
+    const before = stamp()
+    try {
+      const r = spawnSync(process.execPath, [__filename, "--integration"], {
+        cwd: tmp,
+        env: { ...process.env, MONGO_URI: "", SMOKE_TEST: "1", MENU_STYLE: "buttons", NODE_PATH: path.join(ROOT, "node_modules") },
+        encoding: "utf8",
+        timeout: 60000
+      })
+      const out = (r.stdout || "") + (r.stderr || "")
+      assert.ok(out.includes("INTEGRATION_OK"), `proses integrasi gagal:\n${out.slice(-1500)}`)
+      assert.strictEqual(stamp(), before, "database/userRPG.json asli tidak boleh berubah")
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   console.log(`\n${process.exitCode ? "❌ Ada yang gagal" : "✅ Semua lulus"} (${passed} lulus)`)
   process.exit(process.exitCode || 0)
 }
 
-main()
+async function integration() {
+  // Dipanggil dari proses anak (cwd = folder sementara, tanpa MongoDB)
+  global.rpg = {}
+  const handler = require(path.join(ROOT, "ryzu.js"))
+  // Tunggu init() ryzu.js selesai memuat command
+  for (let i = 0; i < 100 && !(global.rpgLoaded || Object.keys(require.cache).some((k) => k.endsWith(path.join("commands", "ww.js")))); i++) {
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  await new Promise((r) => setTimeout(r, 300))
+  const sock = makeSock()
+  sock.groupMetadata = async () => ({ id: GROUP, subject: "Tes", participants: [{ id: BOT, admin: "admin" }, { id: USER }] })
+  const full = new Proxy(sock, { get: (t, p) => (p in t ? t[p] : (p === "then" || typeof p === "symbol") ? undefined : async () => {}) })
+  await handler(full, {
+    type: "notify",
+    messages: [{
+      key: { id: "RESP1", remoteJid: GROUP, participant: USER, fromMe: false },
+      pushName: "Tester",
+      messageTimestamp: Math.floor(Date.now() / 1000),
+      message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "single_select", paramsJson: JSON.stringify({ id: ".menu games" }) } } }
+    }]
+  })
+  const texts = sock.sent.map((s) => s.content.text || "")
+  assert.ok(texts.some((t) => t.includes("GAMES")), "isi menu games terkirim")
+  assert.strictEqual(sock.relayed.length, 1, "daftar Pilih Game terkirim")
+  console.log("INTEGRATION_OK")
+  process.exit(0)
+}
+
+if (process.argv.includes("--integration")) {
+  integration().catch((e) => { console.error(e.stack || e); process.exit(1) })
+} else {
+  main()
+}
