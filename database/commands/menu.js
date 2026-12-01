@@ -64,7 +64,7 @@ const MENU = {
   games: {
     title: 'Games',
     desc: 'Tebak-tebakan, catur, werewolf',
-    intro: 'Main sendiri atau bareng teman di grup. Pilih game lewat tombol di bawah.',
+    intro: 'Main sendiri atau bareng teman di grup.',
     sections: [
       ['Mini games', [
         ['tebakgambar', 'tebak kata dari gambar'],
@@ -257,23 +257,6 @@ const CATEGORIES = [
   ...ORDER.map((key) => ({ key, label: MENU[key].title, desc: MENU[key].desc }))
 ]
 
-// Daftar "Pilih Game". Game yang butuh argumen diberi nilai default supaya
-// langsung mulai.
-const GAMES = [
-  { cmd: 'tebakgambar', label: 'Tebak Gambar' },
-  { cmd: 'tebakgenshin', label: 'Tebak Genshin' },
-  { cmd: 'tebakcharanime', label: 'Tebak Karakter Anime' },
-  { cmd: 'tebakheromlbb', label: 'Tebak Hero MLBB' },
-  { cmd: 'tekateki', label: 'Teka-teki' },
-  { cmd: 'asahotak', label: 'Asah Otak' },
-  { cmd: 'family100', label: 'Family 100' },
-  { cmd: 'math normal', label: 'Math', desc: 'mode normal' },
-  { cmd: 'chess 1000', label: 'Catur vs AI', desc: 'ELO 1000' },
-  { cmd: 'tictactoe', label: 'Tic-Tac-Toe', desc: 'perlu tag lawan' },
-  { cmd: 'slot', label: 'Slot', desc: 'perlu taruhan' },
-  { cmd: 'ww', label: 'Werewolf', desc: 'main bareng di grup' }
-]
-
 const FOOTER = (prefix) => `_Ketik ${prefix}menu untuk kembali ke menu utama._`
 
 function getSubMenuText(sub, prefix) {
@@ -305,35 +288,97 @@ function getSubMenuText(sub, prefix) {
   return `*${m.title.toUpperCase()}*\n${m.intro}\n\n${sections.join('\n\n')}\n\n${FOOTER(prefix)}`
 }
 
-// ─── DAFTAR PILIH GAME ──────────────────────────────────────────────────────
-async function sendGamePicker({ ryzu, from, msg, prefix, reply }) {
-  const games = GAMES.map((g, i) => ({ ...g, n: i + 1, id: `${prefix}${g.cmd}` }))
-  const options = games.map((g) => ({ label: g.label, cmd: g.id }))
-  if (USE_BUTTONS()) {
-    try {
-      const sent = await sendInteractive(ryzu, from, {
-        body: 'Mau main apa? Ketuk *Pilih Game*, pilih satu, lalu kirim.',
-        footer: BOT_NAME,
-        buttons: [btn.list('Pilih Game', [{
-          title: 'Games',
-          rows: games.map((g) => ({ title: g.label, description: g.desc || '', id: g.id }))
-        }])]
-      }, { quoted: msg })
-      picker.register(sent?.key?.id, { options })
-      return
-    } catch (e) {
-      console.error('[MENU] Tombol games gagal, pakai teks:', e.message)
+// ─── DAFTAR "PILIH MENU" PER KATEGORI ───────────────────────────────────────
+// Bagian yang harus diisi user: <...>, @tag, atau pilihan seperti on/off.
+const isArg = (tok) => /[<@|]/.test(tok) || (tok.includes('/') && tok.length > 1)
+
+function parseCommand(part) {
+  const toks = part.split(' ')
+  const nameToks = []
+  for (const t of toks) {
+    if (isArg(t) && nameToks.length) break
+    nameToks.push(t)
+  }
+  return { name: nameToks.join(' '), needsArgs: nameToks.length < toks.length || isArg(nameToks[0]) }
+}
+
+// Game yang bisa langsung mulai dengan nilai bawaan
+const QUICK = {
+  'math <mode>': { run: 'math normal', note: 'mode normal' },
+  'chess <elo>': { run: 'chess 1000', note: 'ELO 1000' }
+}
+
+/** Seksi untuk tombol "Pilih Menu": perintah tanpa isian langsung jalan,
+ *  yang butuh isian menampilkan cara pakainya. */
+function buildPickerSections(key, prefix) {
+  const seen = new Set()
+  const sections = []
+  for (const [title, rows] of MENU[key].sections) {
+    const out = []
+    for (const [cmd, info] of rows) {
+      if (!cmd) continue
+      for (const part of cmd.split(' / ')) {
+        const { name, needsArgs } = parseCommand(part)
+        const quick = QUICK[part]
+        const id = quick ? `${prefix}${quick.run}` : needsArgs ? `${prefix}menu cara ${part}` : `${prefix}${part}`
+        if (seen.has(id)) continue
+        seen.add(id)
+        const description = quick ? `${info}, ${quick.note}` : needsArgs ? `${info} (perlu isian)` : info
+        out.push({ title: prefix + name, description, id })
+      }
+    }
+    if (out.length) sections.push({ title, rows: out })
+  }
+  return sections
+}
+
+function findCommand(part) {
+  for (const m of Object.values(MENU)) {
+    for (const [, rows] of m.sections) {
+      for (const [cmd, info] of rows) {
+        if (cmd && cmd.split(' / ').includes(part)) return { part, info }
+      }
     }
   }
-  const sent = await reply(`Mau main apa? Balas pesan ini dengan nomornya.\n\n${games.map((g) => `${g.n}. ${g.label}`).join('\n')}`)
-  picker.register(sent?.key?.id, { options })
+  return null
+}
+
+function usageText(part, prefix) {
+  const found = findCommand(part)
+  if (!found) return null
+  return `*Cara pakai ${prefix}${parseCommand(part).name}*\n` +
+    `Ketik: ${prefix}${found.part}\n` +
+    `Fungsi: ${found.info}\n\n` +
+    `Ganti bagian <...> dengan isianmu. Untuk @tag, tag orangnya atau balas pesannya.`
 }
 
 async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
-  const text = getSubMenuText(sub, prefix)
-  if (!text) return false
-  await reply(text)
-  if (sub === 'games') await sendGamePicker({ ryzu, from, msg, prefix, reply })
+  const m = MENU[sub]
+  if (!m) {
+    // "Semua Menu" (hanya lewat ketik .menu all) tetap berupa teks ringkas
+    const text = getSubMenuText(sub, prefix)
+    if (!text) return false
+    await reply(text)
+    return true
+  }
+
+  const sections = buildPickerSections(sub, prefix)
+  const options = sections.flatMap((s) => s.rows.map((r) => ({ label: r.title, cmd: r.id })))
+  if (USE_BUTTONS()) {
+    try {
+      const notes = m.sections.flatMap(([, rows]) => rows.filter(([cmd]) => !cmd).map(([, info]) => info))
+      const sent = await sendInteractive(ryzu, from, {
+        body: `*${m.title.toUpperCase()}*\n${m.intro}${notes.length ? `\n\n${notes.join('\n')}` : ''}\n\nKetuk *Pilih Menu*, pilih satu, lalu kirim.`,
+        footer: `${BOT_NAME} • ketik ${prefix}menu untuk kembali`,
+        buttons: [btn.list('Pilih Menu', sections)]
+      }, { quoted: msg })
+      picker.register(sent?.key?.id, { options })
+      return true
+    } catch (e) {
+      console.error('[MENU] Tombol Pilih Menu gagal, pakai teks:', e.message)
+    }
+  }
+  await reply(getSubMenuText(sub, prefix))
   return true
 }
 
@@ -342,14 +387,18 @@ const menuModule = {
   name: 'menu',
   alias: [], // 'help' sudah dipakai help.js
   getSubMenuText,
+  buildPickerSections,
   CATEGORIES,
-  GAMES,
   MENU,
   execute: async ({ ryzu, from, msg, reply, pushname, prefix, sender, funcs, args }) => {
     funcs.checkUser(sender)
     const sub = args.length ? args.shift().toLowerCase() : ''
 
     // .menu games, .menu 3, pilihan dari daftar, atau balas angka
+    if (sub === 'cara') {
+      const text = usageText(args.join(' '), prefix)
+      if (text) return reply(text)
+    }
     if (sub) {
       const byNumber = /^\d+$/.test(sub) ? CATEGORIES[Number(sub) - 1]?.key : null
       if (await sendSubMenu({ ryzu, from, msg, prefix, sub: byNumber || sub, reply })) return
@@ -383,7 +432,8 @@ Waktu   : ${now.format('DD/MM/YYYY HH:mm')} WIB`
             btn.reply('Kontak Owner', `${prefix}owner`),
             btn.list('Lihat Semua Menu', [{
               title: 'Kategori',
-              rows: CATEGORIES.map((c) => ({ title: c.label, description: c.desc, id: `${prefix}menu ${c.key}` }))
+              // "Semua Menu" tidak ditaruh di sini supaya tidak ada pesan panjang
+              rows: CATEGORIES.filter((c) => c.key !== 'all').map((c) => ({ title: c.label, description: c.desc, id: `${prefix}menu ${c.key}` }))
             }])
           ]
         }, { quoted: msg })

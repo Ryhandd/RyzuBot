@@ -86,7 +86,7 @@ async function main() {
     assert.strictEqual(b[0].params.id, ".help")
     assert.strictEqual(b[1].params.id, ".owner")
     const rows = b[2].params.sections[0].rows
-    assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.map((c) => `.menu ${c.key}`))
+    assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.filter((c) => c.key !== "all").map((c) => `.menu ${c.key}`))
     const body = interactiveOf(r).body.text
     assert.ok(body.includes("Lihat Semua Menu"))
     assert.ok(!body.includes("RPG & Ekonomi"), "daftar kategori tidak ditulis di pesan .menu")
@@ -124,38 +124,55 @@ async function main() {
     assert.ok(!h.imageMessage)
   })
 
-  await check(".menu games → teks + daftar Pilih Game", async () => {
+  await check("pilih kategori → pesan pendek + tombol Pilih Menu (berlaku semua kategori)", async () => {
+    for (const key of Object.keys(menu.MENU)) {
+      const sock = makeSock()
+      const c = ctx(sock, { args: [key] })
+      await menu.execute(c)
+      assert.strictEqual(c.replies.length, 0, `${key}: tidak boleh kirim teks panjang`)
+      assert.strictEqual(sock.relayed.length, 1)
+      const r = sock.relayed[0]
+      assert.ok(interactiveOf(r).body.text.split("\n").length <= 8, `${key}: pesan harus pendek`)
+      const b = buttonsOf(r)
+      assert.deepStrictEqual(b.map((x) => [x.name, x.params.title]), [["single_select", "Pilih Menu"]])
+      const ids = b[0].params.sections.flatMap((sec) => sec.rows.map((row) => row.id))
+      assert.strictEqual(new Set(ids).size, ids.length, `${key}: id pilihan harus unik`)
+    }
+  })
+
+  await check("Pilih Menu games: game langsung jalan, yang perlu isian tampilkan cara pakai", async () => {
     const sock = makeSock()
-    const c = ctx(sock, { args: ["games"] })
-    await menu.execute(c)
-    assert.ok(c.replies[0].includes("GAMES"))
-    const b = buttonsOf(sock.relayed[0])
-    assert.strictEqual(b[0].name, "single_select")
-    const ids = b[0].params.sections[0].rows.map((x) => x.id)
-    assert.deepStrictEqual(ids, menu.GAMES.map((g) => `.${g.cmd}`))
+    await menu.execute(ctx(sock, { args: ["games"] }))
+    const rows = buttonsOf(sock.relayed[0])[0].params.sections.flatMap((sec) => sec.rows)
+    const byTitle = Object.fromEntries(rows.map((r) => [r.title, r.id]))
+    assert.strictEqual(byTitle[".tebakgambar"], ".tebakgambar")
+    assert.strictEqual(byTitle[".math"], ".math normal")
+    assert.strictEqual(byTitle[".chess"], ".chess 1000")
+    assert.strictEqual(byTitle[".tictactoe"], ".menu cara tictactoe @lawan")
+    assert.strictEqual(byTitle[".ww start"], ".ww start")
     assert.strictEqual(picker.pickByNumber(sock.relayed[0].opts.messageId, "1"), ".tebakgambar")
   })
 
-  await check(".menu 3 (angka) sama dengan .menu games", async () => {
-    const c = ctx(makeSock(), { args: ["3"] })
+  await check(".menu cara <perintah> → cara pakai singkat", async () => {
+    const c = ctx(makeSock(), { args: ["cara", "craft", "<sword|armor|rod>"] })
     await menu.execute(c)
-    assert.ok(c.replies[0].includes("GAMES"))
+    assert.ok(c.replies[0].includes("Ketik: .craft <sword|armor|rod>") && c.replies[0].includes("buat equipment"))
   })
 
-  await check("semua game di daftar ada command-nya & langsung bisa mulai", async () => {
-    const names = new Set()
-    for (const f of fs.readdirSync(path.join(ROOT, "database", "commands"))) {
-      if (!f.endsWith(".js")) continue
-      const c = require(path.join(ROOT, "database", "commands", f))
-      if (c?.name) names.add(c.name)
-      for (const a of c?.alias || []) names.add(a)
-    }
-    for (const g of menu.GAMES) {
-      const name = g.cmd.split(" ")[0]
-      assert.ok(names.has(name), `command .${name} tidak ada`)
-    }
-    assert.ok(menu.GAMES.some((g) => /^math (noob|easy|normal|hard|insane)$/.test(g.cmd)))
-    assert.ok(menu.GAMES.some((g) => /^chess \d+$/.test(g.cmd)))
+  await check("daftar kategori di tombol tidak memuat Semua Menu (teks panjang)", async () => {
+    const sock = makeSock()
+    await menu.execute(ctx(sock))
+    const rows = buttonsOf(sock.relayed[0])[2].params.sections[0].rows
+    assert.ok(!rows.some((r) => r.id === ".menu all"))
+    const c = ctx(makeSock(), { args: ["all"] })
+    await menu.execute(c)
+    assert.ok(c.replies[0].includes("SEMUA MENU"), ".menu all tetap bisa diketik")
+  })
+
+  await check(".menu 3 (angka) sama dengan .menu games", async () => {
+    const sock = makeSock()
+    await menu.execute(ctx(sock, { args: ["3"] }))
+    assert.ok(interactiveOf(sock.relayed[0]).body.text.includes("GAMES"))
   })
 
   await check("semua perintah yang ditulis di menu benar-benar ada", async () => {
@@ -261,9 +278,8 @@ async function integration() {
       message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "single_select", paramsJson: JSON.stringify({ id: ".menu games" }) } } }
     }]
   })
-  const texts = sock.sent.map((s) => s.content.text || "")
-  assert.ok(texts.some((t) => t.includes("GAMES")), "isi menu games terkirim")
-  assert.strictEqual(sock.relayed.length, 1, "daftar Pilih Game terkirim")
+  assert.strictEqual(sock.relayed.length, 1, "tombol Pilih Menu terkirim")
+  assert.ok(interactiveOf(sock.relayed[0]).body.text.includes("GAMES"), "kategori games")
   console.log("INTEGRATION_OK")
   process.exit(0)
 }
