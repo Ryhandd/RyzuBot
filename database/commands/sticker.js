@@ -413,11 +413,14 @@ module.exports = {
     if (command === "wm") {
       const quoted = getQuoted(msg)
       if (!quoted?.stickerMessage) return reply("Reply stikernya.")
-      if (!q.includes("|")) return reply(`Format: ${prefix}wm Pack|Author`)
+      if (!q.trim()) return reply(`Format: ${prefix}wm Pack|Author\nContoh: ${prefix}wm |Ryhnd. (hanya tulisan abu-abu)`)
 
-      let [pack, author] = q.split("|")
-      pack = pack.trim() || getStickerPack()
-      author = author.trim() || getStickerAuthor()
+      // Bagian yang dikosongkan tetap kosong (tidak diisi default bot), jadi
+      // ".wm |Ryhnd." hanya menampilkan "Ryhnd." (author, abu-abu) di stiker.
+      // Tanpa "|", seluruh teks dipakai sebagai author.
+      const sep = q.indexOf("|")
+      const pack = sep === -1 ? "" : q.slice(0, sep).trim()
+      const author = (sep === -1 ? q : q.slice(sep + 1)).trim()
 
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")
