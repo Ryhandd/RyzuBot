@@ -86,7 +86,7 @@ async function main() {
     assert.strictEqual(b[0].params.id, ".help")
     assert.strictEqual(b[1].params.id, ".owner")
     const rows = b[2].params.sections[0].rows
-    assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.filter((c) => c.key !== "all").map((c) => `.menu ${c.key}`))
+    assert.deepStrictEqual(rows.map((x) => x.id), menu.CATEGORIES.map((c) => `.menu ${c.key}`))
     const body = interactiveOf(r).body.text
     assert.ok(body.includes("Lihat Semua Menu"))
     assert.ok(!body.includes("RPG & Ekonomi"), "daftar kategori tidak ditulis di pesan .menu")
@@ -97,8 +97,8 @@ async function main() {
     const sock = makeSock()
     await menu.execute(ctx(sock))
     const id = sock.relayed[0].opts.messageId
-    assert.strictEqual(picker.pickByNumber(id, "1"), ".menu rpg")
-    assert.strictEqual(picker.pickByNumber(id, "2"), ".menu games")
+    assert.strictEqual(picker.pickByNumber(id, "1"), ".menu all")
+    assert.strictEqual(picker.pickByNumber(id, "3"), ".menu games")
     assert.strictEqual(picker.pickByNumber(id, "99"), null)
     assert.strictEqual(picker.pickByNumber("TIDAKADA", "1"), null)
   })
@@ -203,14 +203,28 @@ async function main() {
     assert.ok(c.replies[0].includes("Ketik: .craft <sword|armor|rod>") && c.replies[0].includes("buat equipment"))
   })
 
-  await check("daftar kategori di tombol tidak memuat Semua Menu (teks panjang)", async () => {
+  await check("Semua Menu → satu daftar Pilih Menu berisi semua perintah", async () => {
     const sock = makeSock()
     await menu.execute(ctx(sock))
     const rows = buttonsOf(sock.relayed[0])[2].params.sections[0].rows
-    assert.ok(!rows.some((r) => r.id === ".menu all"))
-    const c = ctx(makeSock(), { args: ["all"] })
+    assert.strictEqual(rows[0].id, ".menu all")
+    const s2 = makeSock()
+    const c = ctx(s2, { args: ["all"] })
     await menu.execute(c)
-    assert.ok(c.replies[0].includes("SEMUA MENU"), ".menu all tetap bisa diketik")
+    assert.strictEqual(c.replies.length, 0, "tidak kirim teks panjang")
+    const r = s2.relayed[0]
+    assert.ok(interactiveOf(r).body.text.includes("SEMUA MENU"))
+    const b = buttonsOf(r)
+    assert.deepStrictEqual(b.map((x) => [x.name, x.params.title]), [["single_select", "Pilih Menu"]])
+    const secs = b[0].params.sections
+    assert.deepStrictEqual(secs.map((x) => x.title), Object.keys(menu.MENU).map((k) => menu.MENU[k].title))
+    const ids = secs.flatMap((x) => x.rows.map((row) => row.id))
+    assert.strictEqual(new Set(ids).size, ids.length, "id unik")
+    for (const id of [".tebakgambar", ".menu cara craft <sword|armor|rod>", ".gacha"]) assert.ok(ids.includes(id), id)
+    // cadangan teks: bernomor & bisa dibalas angka
+    const c2 = ctx(makeSock({ relayFails: true }), { args: ["all"] })
+    await menu.execute(c2)
+    assert.ok(c2.replies[0].includes("SEMUA MENU") && c2.replies[0].includes("1. "))
   })
 
   await check(".menu 3 (angka) sama dengan .menu games", async () => {
