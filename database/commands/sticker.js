@@ -413,11 +413,23 @@ module.exports = {
     if (command === "wm") {
       const quoted = getQuoted(msg)
       if (!quoted?.stickerMessage) return reply("Reply stikernya.")
-      if (!q.includes("|")) return reply(`Format: ${prefix}wm Pack|Author`)
-
-      let [pack, author] = q.split("|")
-      pack = pack.trim() || getStickerPack()
-      author = author.trim() || getStickerAuthor()
+      // .wm            -> hapus watermark sama sekali
+      // .wm |Ryhnd.    -> hanya author "Ryhnd." (teks abu-abu)
+      // .wm Ryhnd.|    -> hanya pack "Ryhnd." (teks putih/tebal)
+      // .wm Punya|Ryhnd. -> pack + author
+      // Bagian yang dikosongkan tetap kosong (tidak diisi default bot).
+      const text = (q || "").trim()
+      const sep = text.indexOf("|")
+      if (text && sep === -1) {
+        return reply(
+          `Format: ${prefix}wm Pack|Author\n` +
+          `• ${prefix}wm |Ryhnd. → hanya teks abu-abu\n` +
+          `• ${prefix}wm Ryhnd.| → hanya teks putih\n` +
+          `• ${prefix}wm → hapus watermark`
+        )
+      }
+      const pack = text ? text.slice(0, sep).trim() : ""
+      const author = text ? text.slice(sep + 1).trim() : ""
 
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")
@@ -425,8 +437,8 @@ module.exports = {
         const img = new Image()
         await img.load(buffer)
 
-        const exifData = buildExifBuffer(pack, author)
-        img.exif = exifData
+        // Kosong dua-duanya = buang EXIF, jadi stiker tanpa watermark.
+        img.exif = pack || author ? buildExifBuffer(pack, author) : undefined
 
         const stickerWithExif = await img.save(null)
         return ryzu.sendMessage(from, { sticker: stickerWithExif }, { quoted: msg })
