@@ -392,17 +392,23 @@ function usageText(part, prefix) {
     (hasArgs ? `\n\nGanti bagian <...> dengan isianmu. Untuk @tag, tag orangnya atau balas pesannya.` : '')
 }
 
-async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
-  const m = MENU[sub]
-  if (!m) {
-    // "Semua Menu" (hanya lewat ketik .menu all) tetap berupa teks ringkas
-    const text = getSubMenuText(sub, prefix)
-    if (!text) return false
-    await reply(text)
-    return true
-  }
+/** "Semua Menu": semua perintah dalam satu daftar, satu seksi per kategori. */
+function buildAllSections(prefix) {
+  const seen = new Set()
+  return ORDER.map((key) => {
+    const rows = buildPickerSections(key, prefix).flatMap((s) => s.rows).filter((r) => !seen.has(r.id) && seen.add(r.id))
+    return { title: MENU[key].title, rows }
+  }).filter((s) => s.rows.length)
+}
 
-  const sections = buildPickerSections(sub, prefix)
+const ALL_MENU = { title: 'Semua Menu', intro: 'Semua perintah RyzuBot dalam satu daftar, dikelompokkan per kategori.', sections: [] }
+
+async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
+  const isAll = sub === 'all'
+  const m = isAll ? ALL_MENU : MENU[sub]
+  if (!m) return false
+
+  const sections = isAll ? buildAllSections(prefix) : buildPickerSections(sub, prefix)
   const options = sections.flatMap((s) => s.rows.map((r) => ({ label: r.title, cmd: r.id })))
   if (USE_BUTTONS()) {
     try {
@@ -420,7 +426,8 @@ async function sendSubMenu({ ryzu, from, msg, prefix, sub, reply }) {
   }
   // Cadangan tanpa tombol: daftar bernomor, bisa dibalas angka
   let n = 0
-  const body = m.sections.map(([title, rows]) => {
+  const groups = isAll ? sections.map((sec) => [sec.title, []]) : m.sections
+  const body = groups.map(([title, rows]) => {
     // Baris info (tanpa perintah) tetap ditampilkan, tanpa nomor
     const infos = rows.filter(([cmd]) => !cmd).map(([, info]) => info)
     const sec = sections.find((x) => x.title === title)
@@ -483,12 +490,12 @@ Waktu   : ${now.format('DD/MM/YYYY HH:mm')} WIB`
             btn.list('Lihat Semua Menu', [{
               title: 'Kategori',
               // "Semua Menu" tidak ditaruh di sini supaya tidak ada pesan panjang
-              rows: CATEGORIES.filter((c) => c.key !== 'all').map((c) => ({ title: c.label, description: c.desc, id: `${prefix}menu ${c.key}` }))
+              rows: CATEGORIES.map((c) => ({ title: c.label, description: c.desc, id: `${prefix}menu ${c.key}` }))
             }])
           ]
         }, { quoted: msg })
         picker.register(sent?.key?.id, {
-          options: options.filter((o) => !o.cmd.endsWith(' all')),
+          options,
           labels: { help: `${prefix}help`, 'kontak owner': `${prefix}owner` },
           chat: from
         })
