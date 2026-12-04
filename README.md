@@ -9,7 +9,7 @@ Downloader, sticker, AI, game, RPG, dan alat admin grup dalam satu bot.
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Baileys](https://img.shields.io/badge/Baileys-6.x-25D366?style=flat-square&logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
 [![MongoDB](https://img.shields.io/badge/MongoDB-session%20backup-47A248?style=flat-square&logo=mongodb&logoColor=white)](https://www.mongodb.com/atlas)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](#-lisensi)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](LICENSE)
 
 [Fitur](#-fitur) · [Mulai Cepat](#-mulai-cepat) · [Konfigurasi](#%EF%B8%8F-konfigurasi) · [Deploy](#-deploy) · [Daftar Command](docs/COMMANDS.md) · [Troubleshooting](#-troubleshooting)
 
@@ -314,7 +314,7 @@ Jalankan `npm test` sebelum push untuk memastikan semua command masih terdaftar 
 
 ## 📄 Lisensi
 
-Dirilis di bawah lisensi **MIT**.
+Dirilis di bawah lisensi **MIT**. Lihat [`LICENSE`](LICENSE).
 
 <div align="center">
 
