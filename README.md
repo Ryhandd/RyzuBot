@@ -94,7 +94,7 @@ npm start
 | `LOGIN_METHOD` | Langkah |
 |---|---|
 | `pairing` | Terminal menampilkan **KODE PAIRING ANDA**. Di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor telepon saja**, lalu masukkan kodenya. |
-| `qr` | Terminal menampilkan QR. Di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat**, lalu scan QR-nya. |
+| `qr` | Log menampilkan `LINK QR LOGIN`. Buka link itu di laptop, lalu di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat** dan scan QR-nya. QR berganti sendiri di halaman itu, dan juga tampil di terminal. |
 | *(kosong)* | Kalau terminal interaktif, bot menanyakan mau pakai QR atau pairing. |
 
 Setelah tersambung, kirim `.menu` ke nomor bot.
@@ -113,6 +113,8 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 | `BOT_NUMBER` | Nomor bot, angka saja dengan kode negara (`6281234567890`) |
 | `OWNER_NUMBERS` | Nomor owner, pisahkan dengan koma (`628111,628222`) |
 | `LOGIN_METHOD` | `pairing` atau `qr` |
+| `PUBLIC_URL` | Alamat publik bot untuk link QR, mis. `https://3000-xxxx.instabox.tech`. Kosong = `http://localhost:3000` |
+| `QR_TOKEN` | Opsional, token tetap link QR (min. 16 karakter). Kosong = acak tiap start |
 | `MONGO_URI` | Connection string MongoDB (`mongodb+srv://...`) |
 | `AI_API_KEY` | API key AI (dipakai `.ai`, `.shimi`, `.simi`) |
 
