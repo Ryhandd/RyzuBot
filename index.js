@@ -22,6 +22,8 @@ const { logger, baileysLogger, getErrorCount } = require("./lib/logger")
 const log = logger("WA")
 const logSys = logger("SYS")
 const qrcode = require("qrcode-terminal")
+const { isLinked, clearUnlinked, normalizeMethod, loginRetryDelay, IDLE_DELAY_MS } = require("./lib/waLogin")
+const { createQrPage } = require("./lib/qrPage")
 const readline = require("readline")
 
 const question = (text) => {
@@ -47,6 +49,33 @@ let lastOpenAt = 0
 // Metode login & nomor pairing bertahan lintas reconnect.
 let loginMethod = ""
 let pairingNumber = null
+// Percobaan login beruntun yang habis waktu tanpa ada yang menautkan.
+let failedLogins = 0
+
+// ── JADWAL RECONNECT (hanya satu timer, supaya tidak pernah ada dua socket) ──
+let reconnectTimer = null
+function scheduleReconnect(ms) {
+  clearTimeout(reconnectTimer)
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connectToWhatsApp().catch((e) => {
+      logSys.error("Gagal menyambung, coba lagi 10 detik:", e)
+      scheduleReconnect(10000)
+    })
+  }, ms)
+}
+
+// ── HALAMAN QR LOGIN (/qr) ──
+const qrPage = createQrPage({
+  token: process.env.QR_TOKEN,
+  onRefresh: () => {
+    // Hanya saat sedang jeda menunggu; kalau socket masih aktif, biarkan.
+    if (!reconnectTimer) return
+    failedLogins = 0
+    qrPage.setState("starting")
+    scheduleReconnect(0)
+  }
+})
 
 // ── STATUS GLOBAL UNTUK KEEP-ALIVE ──
 let botConnected = false
@@ -91,6 +120,8 @@ function startKeepAliveServer() {
 
   httpServer = http.createServer((req, res) => {
     const url = (req.url || "/").split("?")[0]
+
+    if (qrPage.handle(req, res)) return
 
     if (req.method === "HEAD") {
       res.writeHead(200, { "Content-Type": "text/plain" })
@@ -252,13 +283,22 @@ function debouncedBackupSesi(delayMs = 2500) {
   backupTimeout.unref?.()
 }
 
+function localLinked() {
+  try {
+    return isLinked(JSON.parse(fs.readFileSync(`${SESI_DIR}/creds.json`, "utf-8")))
+  } catch (_) {
+    return false
+  }
+}
+
 // ── BACKUP SESI KE MONGODB ──
 async function backupSesi() {
   try {
     const { User, connect } = require("./lib/mongo")
     const connected = await connect()
     if (!connected) return
-    if (!fs.existsSync(SESI_DIR)) return
+    // Sesi yang belum tertaut tidak berguna dan bisa menimpa backup yang valid.
+    if (!localLinked()) return
     const sesiFiles = {}
     for (const file of fs.readdirSync(SESI_DIR)) {
       if (
@@ -304,15 +344,10 @@ async function restoreSesi() {
       return false
     }
 
-    // Jika lokal sudah memiliki creds.json yang valid, pakai & amankan sesi lokal
-    if (fs.existsSync(`${SESI_DIR}/creds.json`)) {
-      try {
-        const localCreds = JSON.parse(fs.readFileSync(`${SESI_DIR}/creds.json`, "utf-8"))
-        if (localCreds?.me?.id || localCreds?.registered || localCreds?.noiseKey) {
-          console.log(chalk.green("✅ Sesi lokal terdeteksi & valid"))
-          return true
-        }
-      } catch (_) {}
+    // Sesi lokal yang sudah tertaut selalu dipakai lebih dulu.
+    if (localLinked()) {
+      console.log(chalk.green("✅ Sesi lokal terdeteksi & valid"))
+      return true
     }
 
     const { User, connect } = require("./lib/mongo")
@@ -320,7 +355,9 @@ async function restoreSesi() {
     if (!connected) return false
 
     const sesiDoc = await User.findById("__sesi__")
-    if (sesiDoc?.data && Object.keys(sesiDoc.data).length > 0) {
+    let cloudCreds = null
+    try { cloudCreds = JSON.parse(sesiDoc?.data?.["creds.json"]) } catch (_) {}
+    if (isLinked(cloudCreds)) {
       if (!fs.existsSync(SESI_DIR)) fs.mkdirSync(SESI_DIR, { recursive: true })
       for (const [filename, content] of Object.entries(sesiDoc.data)) {
         if (
@@ -430,6 +467,7 @@ async function connectToWhatsApp() {
   cleanSessionKeys()
 
   const { state, saveCreds } = await useMultiFileAuthState(SESI_DIR)
+  clearUnlinked(state.creds)
 
   // Auto-sync ke MongoDB setiap kali Baileys memperbarui session keys / pre-keys
   const originalKeysSet = state.keys.set
@@ -505,7 +543,7 @@ async function connectToWhatsApp() {
   waSocket = ryzu
 
   let currentMethod = ""
-  const isRegistered = !!(ryzu.authState?.creds?.me?.id || ryzu.authState?.creds?.registered)
+  const isRegistered = isLinked(state.creds)
 
   if (isRegistered) {
     askedNumber = true
@@ -515,7 +553,7 @@ async function connectToWhatsApp() {
   // ── AUTHENTICATION / LOGIN SYSTEM ──
   if (!isRegistered && !askedNumber) {
     askedNumber = true
-    let method = process.env.LOGIN_METHOD || ""
+    let method = normalizeMethod(process.env.LOGIN_METHOD)
     let phoneNumber = process.env.BOT_NUMBER || ""
 
     if (!method) {
@@ -536,6 +574,7 @@ async function connectToWhatsApp() {
     }
 
     currentMethod = method
+    loginMethod = method
 
     if (method === "qr") {
       console.log(chalk.cyan("\n[ RYZU QR SYSTEM ]"))
@@ -575,13 +614,13 @@ async function connectToWhatsApp() {
       // Kode diminta saat socket siap (event qr pertama), bukan setelah delay
       // tetap. Disimpan di level modul supaya tiap reconnect memintanya lagi.
       pairingNumber = phoneNumber
-      loginMethod = "pairing"
-    } else {
-      loginMethod = method
     }
   }
   if (!isRegistered && loginMethod) currentMethod = loginMethod
 
+  if (!isRegistered) qrPage.setState(currentMethod === "qr" ? "starting" : "disabled")
+
+  let linkShown = false
   let pairingRequested = false
   const requestPairing = async () => {
     if (pairingRequested || !pairingNumber || ryzu.authState?.creds?.registered) return
@@ -615,19 +654,33 @@ async function connectToWhatsApp() {
 
   // ── CONNECTION UPDATE ──
   ryzu.ev.on("connection.update", (update) => {
-    const { connection, lastDisconnect, qr } = update
+    const { connection, lastDisconnect, qr, isNewLogin } = update
 
     if (qr && currentMethod === "pairing") {
       requestPairing()
     } else if (qr) {
+      qrPage.setQr(qr)
+      if (!linkShown) {
+        linkShown = true
+        const base = process.env.PUBLIC_URL || `http://localhost:${Number(process.env.PORT) || 3000}`
+        console.log(chalk.green(`\n🔗 LINK QR LOGIN: ${qrPage.link(base)}`))
+        console.log(chalk.gray("   Buka di browser laptop. Jangan bagikan link ini."))
+      }
       console.log(chalk.yellow("\n⚠️ Scan QR Code berikut untuk login:"))
       qrcode.generate(qr, { small: true })
+    }
+
+    if (isNewLogin) {
+      failedLogins = 0
+      qrPage.setState("linking")
     }
 
     if (connection === "open") {
       askedNumber = true
       botConnected = true
       consecutive405 = 0
+      failedLogins = 0
+      qrPage.setState("connected")
       lastOpenAt = Date.now()
       if (reconnectCount > 0) console.log(chalk.gray(`[HEALTH] reconnected (#${reconnectCount})`))
       // Simpan nomor yang benar-benar tersambung, dipakai untuk watermark stiker.
@@ -646,14 +699,16 @@ async function connectToWhatsApp() {
       lastDisconnectCode = statusCode ?? null
       const reason = lastDisconnect?.error?.output?.payload?.error
       console.log(chalk.yellow(`⚠️  Koneksi putus. Code: ${statusCode} | Reason: ${reason || "unknown"}`))
+      const linked = isLinked(ryzu.authState?.creds)
+      qrPage.setState(linked ? "linking" : currentMethod === "qr" ? "starting" : "disabled")
 
       if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
         console.log(chalk.red("❌ Sesi tidak valid! Menghapus sesi dan pairing ulang..."))
         // Hapus sesi lama supaya bisa pairing ulang
         hapusSesi()
-        hapusSesiMongo()
         askedNumber = false
-        setTimeout(() => connectToWhatsApp(), 3000)
+        // Tunggu backup terhapus dulu, supaya sesi lama tidak dipulihkan lagi.
+        hapusSesiMongo().finally(() => scheduleReconnect(3000))
       } else if (statusCode === 405) {
         // 405 = server WA menolak handshake (biasanya versi WA Web usang atau
         // jaringan/IP). Ini BUKAN tanda sesi rusak: jangan hapus sesi, karena
@@ -670,7 +725,7 @@ async function connectToWhatsApp() {
             "update Baileys, atau set RESET_SESSION=true untuk pairing ulang manual."
           ))
         }
-        setTimeout(() => connectToWhatsApp(), wait)
+        scheduleReconnect(wait)
       } else if (statusCode === DisconnectReason.connectionReplaced || statusCode === 440) {
         // 440 = sesi yang sama dibuka di tempat lain (instance bot kedua, atau
         // `node index.js` manual saat service systemd juga jalan). Reconnect
@@ -684,13 +739,25 @@ async function connectToWhatsApp() {
           "   Pastikan hanya SATU bot yang jalan: cek 'sudo systemctl status ryzubot', " +
           "'pgrep -af index.js', 'pm2 ls', dan bot di PC/hosting lain."
         ))
-        setTimeout(() => connectToWhatsApp(), wait)
+        scheduleReconnect(wait)
       } else if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
         console.log(chalk.yellow("🔄 Memulihkan koneksi WhatsApp (Code 515)..."))
-        setTimeout(() => connectToWhatsApp(), 1000)
+        scheduleReconnect(1000)
+      } else if (!linked && (linkShown || pairingRequested)) {
+        // Belum ada yang scan QR / memasukkan kode sampai waktunya habis.
+        failedLogins++
+        const wait = loginRetryDelay(failedLogins)
+        if (wait === IDLE_DELAY_MS) {
+          if (currentMethod === "qr") qrPage.setState("idle")
+          console.log(chalk.yellow(
+            `⏸️ Belum ada yang login. Coba lagi dalam ${wait / 60000} menit, ` +
+            "atau restart bot (mode QR: klik 'Tampilkan QR baru') untuk langsung mencoba."
+          ))
+        }
+        scheduleReconnect(wait)
       } else {
         console.log(chalk.yellow("🔄 Reconnecting dalam 3 detik..."))
-        setTimeout(() => connectToWhatsApp(), 3000)
+        scheduleReconnect(3000)
       }
     }
   })
@@ -766,7 +833,4 @@ process.on("uncaughtException", (err) => {
   logSys.error("Uncaught exception:", err)
 })
 
-connectToWhatsApp().catch((e) => {
-  logSys.error("Gagal memulai bot:", e)
-  setTimeout(() => connectToWhatsApp().catch(() => {}), 5000)
-})
+scheduleReconnect(0)

@@ -124,8 +124,29 @@ sudo systemctl restart ryzubot
 sudo journalctl -u ryzubot -f
 ```
 
-> Kalau memakai `LOGIN_METHOD=qr`, QR ASCII tampil di log yang sama. Pairing
-> lebih mudah di server karena QR sering terpotong di terminal.
+### Alternatif: scan QR dari laptop
+
+Isi dua baris ini di `.env`. `PUBLIC_URL` adalah URL port 3000 dari tab **Ports**
+di dashboard InstaBox:
+
+```env
+LOGIN_METHOD=qr
+PUBLIC_URL=https://3000-xxxx.instabox.tech
+```
+
+Restart bot, lalu ambil link-nya:
+
+```bash
+sudo systemctl restart ryzubot
+sleep 20; sudo journalctl -u ryzubot -n 200 --no-pager | grep "LINK QR LOGIN" | tail -1
+```
+
+Buka link itu di laptop, lalu scan QR-nya dari HP nomor bot. QR di halaman itu
+berganti sendiri. Link berisi token rahasia, jadi jangan dibagikan. Link baru
+dibuat setiap bot start.
+
+Kalau tiga percobaan lewat tanpa di-scan, bot berhenti sebentar (10 menit).
+Klik **Tampilkan QR baru** di halaman itu untuk langsung mencoba lagi.
 
 Tes dengan mengirim `.ping` ke nomor bot.
 
