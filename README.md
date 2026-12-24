@@ -187,7 +187,8 @@ cd /opt/ryzubot/RyzuBot && git pull && npm install --omit=dev && sudo systemctl 
 
 | Perintah | Isi |
 |---|---|
-| `npm test` | Smoke test **semua command dan alias** (offline), test menu, downloader dengan API palsu, dan regresi keamanan |
+| `npm test` | Smoke test **semua command dan alias** (offline), test menu, dan test downloader dengan API palsu |
+| `npm run test:sec` | Regresi keamanan dan data RPG (offline) |
 | `npm run test:live` | Cek **live** semua API pihak ketiga dari server/PC bot, untuk melihat provider mana yang hidup atau mati |
 | `npm run test:ytdlp` | Cek yt-dlp terpasang dan bisa download serta konversi ke MP3 |
 | `npm run test:sa` | Test lengkap sticker bersuara (`.sa`) |

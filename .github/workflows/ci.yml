@@ -23,6 +23,8 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core
       - run: npm ci --no-fund --no-audit
       - run: npm test
+      - run: npm run test:sec
+      - run: node test/test_lid.js && node test/test_logger.js
       - run: npm run test:sa
       - name: Celah kritis di dependensi
         run: npm audit --omit=dev --audit-level=critical
