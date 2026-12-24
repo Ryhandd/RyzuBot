@@ -174,8 +174,8 @@ function startMediaCleaner() {
     for (const file of fs.readdirSync(base)) {
       const p = path.join(base, file)
       try {
-        if (fs.statSync(p).isFile() && Date.now() - fs.statSync(p).mtimeMs > MAX_AGE) {
-          fs.unlinkSync(p)
+        if (Date.now() - fs.statSync(p).mtimeMs > MAX_AGE) {
+          fs.rmSync(p, { recursive: true, force: true })
           removed++
         }
       } catch (_) {}
@@ -599,6 +599,7 @@ async function connectToWhatsApp() {
   // Kumpulkan pemetaan LID -> nomor HP dari kontak & event Baileys, supaya
   // tag/pengirim bisa dibaca sebagai nomor asli (lihat lib/jid.js).
   const jidUtil = require("./lib/jid")
+  ryzuHandler.bindEvents(ryzu)
   ryzu.ev.on("contacts.upsert", (c) => jidUtil.learnFromContacts(c))
   ryzu.ev.on("contacts.update", (c) => jidUtil.learnFromContacts(c))
   ryzu.ev.on("groups.upsert", (groups) => {

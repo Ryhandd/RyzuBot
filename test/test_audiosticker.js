@@ -288,12 +288,12 @@ async function run() {
   const outLandVid = path.join(TMP_TEST, "land_vid.webp")
   const outBlackVid = path.join(TMP_TEST, "black_vid.webp")
 
-  sa._internals.convertImageToWebP(portImg, outPortImg)
-  sa._internals.convertImageToWebP(landImg, outLandImg)
-  sa._internals.convertImageToWebP(alphaPng, outAlphaImg)
-  sa._internals.convertVideoToWebP(portVid, outPortVid)
-  sa._internals.convertVideoToWebP(landVid, outLandVid)
-  sa._internals.convertVideoToWebP(blackVid, outBlackVid)
+  await sa._internals.convertImageToWebP(portImg, outPortImg)
+  await sa._internals.convertImageToWebP(landImg, outLandImg)
+  await sa._internals.convertImageToWebP(alphaPng, outAlphaImg)
+  await sa._internals.convertVideoToWebP(portVid, outPortVid)
+  await sa._internals.convertVideoToWebP(landVid, outLandVid)
+  await sa._internals.convertVideoToWebP(blackVid, outBlackVid)
 
   const iPortImg = await inspectWebP(fs.readFileSync(outPortImg))
   const iLandImg = await inspectWebP(fs.readFileSync(outLandImg))
@@ -317,8 +317,8 @@ async function run() {
 
   // Audio conversion check (no extra video streams)
   const outOpus = path.join(TMP_TEST, "out_test.ogg")
-  sa._internals.convertAudioToOpus(mp3_3s, outOpus)
-  const opusProbe = sa._internals.probeMedia(outOpus)
+  await sa._internals.convertAudioToOpus(mp3_3s, outOpus)
+  const opusProbe = await sa._internals.probeMedia(outOpus)
   check(opusProbe.valid && opusProbe.hasAudio && !opusProbe.hasVideo, "Opus audio output has audio stream and zero video/cover-art streams")
 
   // 4. End-to-End Handler Execution (Mock Socket + Quoted + Pairing)
@@ -421,8 +421,8 @@ async function run() {
   // Audio 30s -> Opus output trimmed to 25s
   await checkAsync(async () => {
     const out = path.join(TMP_TEST, "aud30s_trim.ogg")
-    sa._internals.convertAudioToOpus(mp3_30s, out)
-    const d = sa._internals.probeMedia(out).duration
+    await sa._internals.convertAudioToOpus(mp3_30s, out)
+    const d = (await sa._internals.probeMedia(out)).duration
     assert.ok(d > 24 && d <= 25.1, `trimmed duration ${d}`)
     assert.strictEqual(sa._internals.MAX_AUDIO_DURATION, 25)
     assert.strictEqual(sa._internals.MAX_VIDEO_DURATION, 25)

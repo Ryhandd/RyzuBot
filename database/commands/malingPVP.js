@@ -40,7 +40,8 @@ module.exports = {
 
       addMoney(victim, -curian)
       addMoney(user, curian)
-      await funcs.saveRPG(sender)
+      // Simpan dua-duanya, kalau tidak uang korban kembali setelah restart
+      await Promise.all([funcs.saveRPG(sender), funcs.saveRPG(target)])
 
       await ryzu.sendMessage(from, {
         text:

@@ -15,12 +15,12 @@
 const fs = require("fs")
 const path = require("path")
 const crypto = require("crypto")
-const { spawnSync } = require("child_process")
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys")
 let downloadContentFn = downloadContentFromMessage
 const { sendSoundSticker, MAX_SOUND_STICKER_AUDIO_BYTES } = require("../../lib/soundSticker")
 const { buildExifBuffer } = require("../../lib/exif")
 const { getStickerPack, getStickerAuthor } = require("../../lib/phone")
+const { runFfmpeg, probe: probeMedia } = require("../../lib/ffmpeg")
 
 // ── CONSTANTS ──
 const PAIRING_TIMEOUT_MS = 5 * 60 * 1000     // 5 menit
@@ -32,15 +32,6 @@ const MAX_WEBP_BYTES = 480 * 1024            // optimasi animated WebP agar ring
 const MAX_CONCURRENT_JOBS = 3
 
 const TMP_DIR = path.join(process.cwd(), "tmp")
-
-// Resolve biner FFmpeg (prioritas ffmpeg-static agar lintas OS)
-const FFMPEG_BIN = (() => {
-  try {
-    const p = require("ffmpeg-static")
-    if (p && fs.existsSync(p)) return p
-  } catch (_) {}
-  return "ffmpeg"
-})()
 
 // ── PENDING PAIRING STATE ──
 // Key: `${senderJid}::${chatJid}` → { type: "photo"|"audio", filePath, timer, locked, createdAt }
@@ -128,47 +119,6 @@ async function downloadMedia(mediaMsg, type) {
   return buf
 }
 
-// ── FFPROBE / FFMPEG MEDIA INSPECTION ──
-function probeMedia(fp) {
-  // Coba ffprobe dulu
-  const r = spawnSync(
-    "ffprobe",
-    [
-      "-v", "error",
-      "-show_entries", "format=duration:stream=codec_type",
-      "-of", "json",
-      fp,
-    ],
-    { encoding: "utf8", timeout: 15000 }
-  )
-
-  if (!r.error && r.status === 0 && r.stdout) {
-    try {
-      const info = JSON.parse(r.stdout)
-      const duration = parseFloat(info.format?.duration) || 0
-      const streams = Array.isArray(info.streams) ? info.streams : []
-      const hasAudio = streams.some((s) => s.codec_type === "audio")
-      const hasVideo = streams.some((s) => s.codec_type === "video")
-      return { valid: true, duration, hasAudio, hasVideo }
-    } catch (_) {}
-  }
-
-  // Fallback jika ffprobe tidak ada di PATH: baca output `ffmpeg -i`
-  const fb = spawnSync(FFMPEG_BIN, ["-i", fp], { encoding: "utf8", timeout: 15000 })
-  const errText = fb.stderr || ""
-  if (/Invalid data found|No such file|could not find codec/i.test(errText)) {
-    return { valid: false, duration: 0, hasAudio: false, hasVideo: false }
-  }
-  let duration = 0
-  const m = errText.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
-  if (m) {
-    duration = parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3])
-  }
-  const hasAudio = /Stream\s+#\d+:\d+.*:\s*Audio:/i.test(errText)
-  const hasVideo = /Stream\s+#\d+:\d+.*:\s*Video:/i.test(errText)
-  return { valid: hasAudio || hasVideo || duration > 0, duration, hasAudio, hasVideo }
-}
-
 // ── FFMPEG CONVERTERS (contain + alpha transparan, tanpa black matte) ──
 
 // format=rgba menjaga alpha sumber (PNG/WebP/MOV transparan) dan memastikan area pad
@@ -178,7 +128,7 @@ const CONTAIN_WEBP_FILTER =
   "scale=w=512:h=512:force_original_aspect_ratio=decrease," +
   "pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000"
 
-function convertVideoToWebP(inputPath, outputPath) {
+async function convertVideoToWebP(inputPath, outputPath) {
   const presets = [
     { fps: 15, quality: 75 },
     { fps: 12, quality: 55 },
@@ -187,7 +137,6 @@ function convertVideoToWebP(inputPath, outputPath) {
     { fps: 6, quality: 25 },
   ]
 
-  let lastErr = ""
   for (const { fps, quality } of presets) {
     const args = [
       "-y", "-i", inputPath,
@@ -202,18 +151,14 @@ function convertVideoToWebP(inputPath, outputPath) {
       "-t", String(MAX_VIDEO_DURATION),
       outputPath,
     ]
-    const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 60000 })
-    if (r.status !== 0) {
-      lastErr = r.stderr?.toString() || "unknown ffmpeg error"
-      throw new Error("FFmpeg gagal konversi video ke WebP: " + lastErr.slice(-200))
-    }
+    await runFfmpeg(args, { timeout: 60000 })
     if (fs.existsSync(outputPath) && fs.statSync(outputPath).size <= MAX_WEBP_BYTES) {
       return
     }
   }
 }
 
-function convertImageToWebP(inputPath, outputPath) {
+async function convertImageToWebP(inputPath, outputPath) {
   const args = [
     "-y", "-i", inputPath,
     "-vf", CONTAIN_WEBP_FILTER,
@@ -222,14 +167,10 @@ function convertImageToWebP(inputPath, outputPath) {
     "-quality", "82",
     outputPath,
   ]
-  const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 30000 })
-  if (r.status !== 0) {
-    const err = r.stderr?.toString() || "unknown ffmpeg error"
-    throw new Error("FFmpeg gagal konversi foto ke WebP: " + err.slice(-200))
-  }
+  await runFfmpeg(args, { timeout: 30000 })
 }
 
-function convertAudioToOpus(inputPath, outputPath) {
+async function convertAudioToOpus(inputPath, outputPath) {
   // -vn -sn -dn -map 0:a:0 penting agar cover art (mis. di MP3) tidak ikut masuk sebagai stream video Theora di OGG
   const bitrates = ["64k", "48k", "32k"]
   for (const bitrate of bitrates) {
@@ -244,11 +185,7 @@ function convertAudioToOpus(inputPath, outputPath) {
       "-ac", "1",
       outputPath,
     ]
-    const r = spawnSync(FFMPEG_BIN, args, { stdio: "pipe", timeout: 30000 })
-    if (r.status !== 0) {
-      const err = r.stderr?.toString() || "unknown ffmpeg error"
-      throw new Error("FFmpeg gagal konversi audio ke OGG/Opus: " + err.slice(-200))
-    }
+    await runFfmpeg(args, { timeout: 30000 })
     if (fs.existsSync(outputPath) && fs.statSync(outputPath).size <= MAX_SOUND_STICKER_AUDIO_BYTES) {
       return
     }
@@ -339,7 +276,7 @@ async function processVideoSoundSticker(ctx, videoBuffer) {
     tmpFiles.push(videoPath, webpPath, audioPath)
     fs.writeFileSync(videoPath, videoBuffer)
 
-    const info = probeMedia(videoPath)
+    const info = await probeMedia(videoPath)
     if (!info.valid || !info.hasVideo) {
       return reply("❌ File video tidak valid atau rusak.")
     }
@@ -353,12 +290,12 @@ async function processVideoSoundSticker(ctx, videoBuffer) {
         : "⏳ Memproses Sound Sticker dari video..."
     )
 
-    convertVideoToWebP(videoPath, webpPath)
+    await convertVideoToWebP(videoPath, webpPath)
     const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
 
-    convertAudioToOpus(videoPath, audioPath)
+    await convertAudioToOpus(videoPath, audioPath)
     const opusBuf = fs.readFileSync(audioPath)
-    const audioInfo = probeMedia(audioPath)
+    const audioInfo = await probeMedia(audioPath)
     const audioDur = audioInfo.duration || info.duration || 1
 
     await sendSoundSticker(ryzu, from, webpBuf, opusBuf, {
@@ -392,7 +329,7 @@ async function processPhotoAudioSoundSticker(ctx, photoBuffer, audioBuffer) {
     fs.writeFileSync(photoPath, photoBuffer)
     fs.writeFileSync(rawAudio, audioBuffer)
 
-    const audioInfo = probeMedia(rawAudio)
+    const audioInfo = await probeMedia(rawAudio)
     if (!audioInfo.valid || !audioInfo.hasAudio) {
       return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")
     }
@@ -402,12 +339,12 @@ async function processPhotoAudioSoundSticker(ctx, photoBuffer, audioBuffer) {
         : "⏳ Memproses Sound Sticker dari foto + audio..."
     )
 
-    convertImageToWebP(photoPath, webpPath)
+    await convertImageToWebP(photoPath, webpPath)
     const webpBuf = await addStickerExif(fs.readFileSync(webpPath))
 
-    convertAudioToOpus(rawAudio, opusPath)
+    await convertAudioToOpus(rawAudio, opusPath)
     const opusBuf = fs.readFileSync(opusPath)
-    const opusInfo = probeMedia(opusPath)
+    const opusInfo = await probeMedia(opusPath)
 
     await sendSoundSticker(ryzu, from, webpBuf, opusBuf, {
       isAnimated: false,
@@ -570,7 +507,7 @@ module.exports = {
         const probePath = tmpFile(`sa_pend_aud_${id}.bin`)
         fs.writeFileSync(probePath, audioBuf)
 
-        const info = probeMedia(probePath)
+        const info = await probeMedia(probePath)
         if (!info.valid || !info.hasAudio) {
           safeUnlink(probePath)
           return reply("❌ File audio tidak valid atau tidak memiliki stream suara.")

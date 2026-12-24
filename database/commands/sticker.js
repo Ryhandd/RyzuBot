@@ -2,14 +2,13 @@ const axios = require("axios")
 const FormData = require("form-data")
 const fs = require("fs")
 const path = require("path")
-const ffmpeg = require("fluent-ffmpeg")
-const ffmpegPath = require("ffmpeg-static")
 const { downloadContentFromMessage } = require("@whiskeysockets/baileys")
-const { execSync } = require("child_process")
-const { Image } = require("node-webpmux")
+const webp = require("node-webpmux")
 const { getStickerAuthor, getStickerPack } = require("../../lib/phone")
+const { runFfmpeg, probe, withTmpDir } = require("../../lib/ffmpeg")
 
-ffmpeg.setFfmpegPath(ffmpegPath)
+const MAX_MEDIA_BYTES = 32 * 1024 * 1024
+const MAX_STICKER_SECONDS = 30 // batas durasi video untuk stiker animasi
 
 const buildExifBuffer = (pack, author) => {
   const json = {
@@ -26,64 +25,119 @@ const buildExifBuffer = (pack, author) => {
 }
 
 // ================= STICKER MAKER =================
-// isVideo: false = gambar biasa, true = video/gif animasi
-// keepSize: true = pertahankan ukuran asli (max 512 di sisi terbesar, scale proporsional)
-//           false = paksa square 512x512 (legacy, tidak dipakai di s/smeme)
+// Skala proporsional maks 512, lalu pad transparan ke 512x512 agar tidak gepeng di WA
+const STICKER_FILTER = "format=rgba,scale='if(gt(iw,ih),512,-2)':'if(gt(iw,ih),-2,512)',pad=512:512:(512-iw)/2:(512-ih)/2:color=black@0"
+
 async function makeSticker(buffer, isVideo = false, pack = getStickerPack(), author = getStickerAuthor()) {
-  const webp = require("node-webpmux")
+  return withTmpDir(async (dir) => {
+    const input = path.join(dir, "in")
+    const output = path.join(dir, "out.webp")
+    fs.writeFileSync(input, buffer)
 
-  // tmp/ tidak ikut git (ada di .gitignore), jadi bisa belum ada di mesin baru.
-  await ensureTmp()
+    const args = isVideo
+      ? ["-y", "-i", input, "-t", String(MAX_STICKER_SECONDS), "-vcodec", "libwebp", "-vf", `${STICKER_FILTER},fps=15`,
+        "-loop", "0", "-preset", "default", "-an", "-vsync", "0", output]
+      : ["-y", "-i", input, "-vcodec", "libwebp", "-vf", STICKER_FILTER, output]
+    try {
+      await runFfmpeg(args)
+    } catch (e) {
+      console.error("[STICKER]", e.message)
+      throw new Error("Gagal memproses media (ffmpeg). Pastikan file gambar/video valid.")
+    }
 
-  const input = tmp(`in_${Date.now()}`)
-  const output = tmp(`out_${Date.now()}.webp`)
+    const img = new webp.Image()
+    await img.load(output)
+    img.exif = buildExifBuffer(pack, author)
+    return img.save(null)
+  })
+}
 
-  fs.writeFileSync(input, buffer)
+// ================= SMEME CADANGAN (tanpa internet) =================
+const FONT_FILES = [
+  "C:/Windows/Fonts/impact.ttf",
+  "C:/Windows/Fonts/arial.ttf",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+]
 
-  // Format ke rgba untuk mendukung transparansi penuh, skala proporsional max 512, lalu pad ke 512x512 (transparan) agar tidak gepeng di WA
-  const scaleFilter = `format=rgba,scale='if(gt(iw,ih),512,-2)':'if(gt(iw,ih),-2,512)',pad=512:512:(512-iw)/2:(512-ih)/2:color=black@0`
+// Teks user ditulis ke file dan dibaca ffmpeg lewat textfile, jadi tidak pernah
+// menjadi bagian dari perintah maupun filter.
+async function overlayText(imgBuffer, top, bottom) {
+  return withTmpDir(async (dir) => {
+    fs.writeFileSync(path.join(dir, "in.jpg"), imgBuffer)
+    const font = FONT_FILES.find((f) => fs.existsSync(f))
+    if (font) fs.copyFileSync(font, path.join(dir, "font.ttf"))
 
-  try {
-    if (isVideo) {
-      execSync(
-        `ffmpeg -y -i "${input}" -vcodec libwebp -vf "${scaleFilter},fps=15" -loop 0 -preset default -an -vsync 0 "${output}"`,
-        { stdio: "ignore" }
-      )
-    } else {
-      execSync(
-        `ffmpeg -y -i "${input}" -vcodec libwebp -vf "${scaleFilter}" "${output}"`,
-        { stdio: "ignore" }
+    const filters = []
+    for (const [name, text, y] of [["top.txt", top, "20"], ["bottom.txt", bottom, "h-text_h-20"]]) {
+      if (!text) continue
+      fs.writeFileSync(path.join(dir, name), text)
+      filters.push(
+        `drawtext=${font ? "fontfile=font.ttf:" : ""}textfile=${name}:expansion=none:fontsize=48:fontcolor=white:` +
+        `borderw=3:bordercolor=black:x=(w-text_w)/2:y=${y}`
       )
     }
-  } catch (e) {
-    if (fs.existsSync(input)) fs.unlinkSync(input)
-    throw new Error("Gagal memproses media (ffmpeg). Pastikan file gambar/video valid.")
-  }
+    // drawtext tidak ada di ffmpeg-static, jadi pakai ffmpeg sistem.
+    await runFfmpeg(["-y", "-i", "in.jpg", ...(filters.length ? ["-vf", filters.join(",")] : []), "out.png"], { cwd: dir, bin: "ffmpeg" })
+    return makeSticker(fs.readFileSync(path.join(dir, "out.png")), false)
+  })
+}
 
+// ================= STIKER ANIMASI -> MP4 =================
+// ffmpeg tidak bisa membaca webp animasi, jadi frame didekode node-webpmux lalu
+// disusun di atas kanvas (frame webp sering hanya berisi bagian yang berubah).
+async function animatedWebpToMp4(buffer) {
+  await webp.Image.initLib()
   const img = new webp.Image()
-  await img.load(output)
+  await img.load(buffer)
+  const frames = img.frames || []
+  if (!frames.length) throw new Error("Stiker tidak punya frame animasi")
 
-  const exif = buildExifBuffer(pack, author)
-  img.exif = exif
+  const { width, height } = img
+  if (width * height > 1024 * 1024 || frames.length > 600) throw new Error("Stiker animasi terlalu besar")
+  const avgDelay = frames.reduce((a, f) => a + (f.delay || 100), 0) / frames.length
+  const fps = Math.min(30, Math.max(5, Math.round(1000 / avgDelay)))
 
-  const result = await img.save(null)
+  return withTmpDir(async (dir) => {
+    const raw = path.join(dir, "frames.rgba")
+    const output = path.join(dir, "out.mp4")
+    const canvas = Buffer.alloc(width * height * 4)
 
-  if (fs.existsSync(input)) fs.unlinkSync(input)
-  if (fs.existsSync(output)) fs.unlinkSync(output)
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i]
+      const x0 = f.x || 0
+      const y0 = f.y || 0
+      const px = Buffer.from(await img.getFrameData(i))
+      for (let y = 0; y < f.height && y0 + y < height; y++) {
+        for (let x = 0; x < f.width && x0 + x < width; x++) {
+          const s = (y * f.width + x) * 4
+          const d = ((y0 + y) * width + x0 + x) * 4
+          const a = px[s + 3]
+          if (a === 255 || !f.blend) px.copy(canvas, d, s, s + 4)
+          else if (a > 0) {
+            for (let c = 0; c < 3; c++) canvas[d + c] = (px[s + c] * a + canvas[d + c] * (255 - a)) / 255
+            canvas[d + 3] = Math.max(a, canvas[d + 3])
+          }
+        }
+      }
+      await fs.promises.appendFile(raw, canvas)
+      if (f.dispose) {
+        for (let y = y0; y < Math.min(height, y0 + f.height); y++) {
+          canvas.fill(0, (y * width + x0) * 4, (y * width + Math.min(width, x0 + f.width)) * 4)
+        }
+      }
+    }
 
-  return result
+    // libx264 butuh dimensi genap
+    await runFfmpeg([
+      "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-framerate", String(fps), "-i", raw,
+      "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
+      "-movflags", "+faststart", output
+    ])
+    return fs.readFileSync(output)
+  })
 }
 
 // ================= UTIL =================
-function tmp(name) {
-  return path.join(__dirname, "../../tmp", name)
-}
-
-async function ensureTmp() {
-  const dir = path.join(__dirname, "../../tmp")
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-}
-
 async function genBrat(text, outPath) {
   const url = `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(text)}`
   const res = await axios.get(url, { responseType: "arraybuffer" })
@@ -157,9 +211,14 @@ async function uploadImage(buffer) {
 // ================= HELPER =================
 async function downloadMedia(message, type) {
   const stream = await downloadContentFromMessage(message, type)
-  let buffer = Buffer.alloc(0)
-  for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk])
-  return buffer
+  const chunks = []
+  let size = 0
+  for await (const chunk of stream) {
+    size += chunk.length
+    if (size > MAX_MEDIA_BYTES) throw new Error(`File terlalu besar (maks ${MAX_MEDIA_BYTES / 1024 / 1024} MB)`)
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks, size)
 }
 
 function getQuoted(msg) {
@@ -174,21 +233,6 @@ function getImage(msg) {
     msg.message?.imageMessage ||
     null
   )
-}
-
-// Ambil dimensi asli dari file menggunakan ffprobe
-function getDimensions(filePath) {
-  try {
-    const out = execSync(
-      `ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "${filePath}"`,
-      { encoding: "utf-8" }
-    ).trim()
-    const [w, h] = out.split("x").map(Number)
-    if (w && h && w > 0 && h > 0) return { width: w, height: h }
-  } catch (e) {
-    console.warn("[getDimensions] ffprobe gagal:", e.message)
-  }
-  return null
 }
 
 // ================= COMMAND =================
@@ -228,12 +272,11 @@ module.exports = {
 
       if (!q || !q.includes("|")) return reply(`Format salah!\nContoh: ${prefix}smeme teks atas|teks bawah`)
 
-      let [top, bottom] = q.split("|")
-      top = (top?.trim() || "_").replace(/_/g, "__")
-      bottom = (bottom?.trim() || "_").replace(/_/g, "__")
+      const [rawTop, rawBottom] = q.split("|").map((t) => t.trim())
+      const top = (rawTop || "_").replace(/_/g, "__")
+      const bottom = (rawBottom || "_").replace(/_/g, "__")
 
       reply("⏳ Membuat smeme...")
-      await ensureTmp()
 
       let imgBuffer
       try {
@@ -242,11 +285,11 @@ module.exports = {
         return reply("❌ Gagal download gambar.")
       }
 
-      // Dapatkan dimensi asli gambar
-      const inputPath = tmp(`smeme_probe_${Date.now()}.jpg`)
-      fs.writeFileSync(inputPath, imgBuffer)
-      const dims = getDimensions(inputPath)
-      fs.unlinkSync(inputPath)
+      const dims = await withTmpDir((dir) => {
+        const file = path.join(dir, "in.jpg")
+        fs.writeFileSync(file, imgBuffer)
+        return probe(file)
+      }).catch(() => null)
 
       const origW = dims?.width || 512
       const origH = dims?.height || 512
@@ -282,35 +325,10 @@ module.exports = {
       } catch (e) {
         console.error("[SMEME] Error:", e.message)
 
-        // Fallback: overlay teks langsung pakai ffmpeg, dimensi asli
+        // Fallback: tempel teks langsung pakai ffmpeg, dimensi asli
         try {
           console.log("[SMEME] Mencoba fallback ffmpeg overlay...")
-          const inPath = tmp(`smeme_in_${Date.now()}.jpg`)
-          const outPath = tmp(`smeme_out_${Date.now()}.png`)
-
-          fs.writeFileSync(inPath, imgBuffer)
-
-          const safeTop = top.replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/:/g, "\\:")
-          const safeBot = bottom.replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/:/g, "\\:")
-
-          const hasImpact = fs.existsSync("C:/Windows/Fonts/impact.ttf")
-          const fontFile = hasImpact ? "C\\:/Windows/Fonts/impact.ttf" : "C\\:/Windows/Fonts/arial.ttf"
-
-          // Tidak ada resize paksa, pakai dimensi asli dengan font spesifik Windows
-          execSync(
-            `ffmpeg -y -i "${inPath}" \
-            -vf "drawtext=fontfile='${fontFile}':text='${safeTop}':fontsize=48:fontcolor=white:borderw=3:bordercolor=black:x=(w-text_w)/2:y=20, \
-            drawtext=fontfile='${fontFile}':text='${safeBot}':fontsize=48:fontcolor=white:borderw=3:bordercolor=black:x=(w-text_w)/2:y=h-text_h-20" \
-            "${outPath}"`,
-            { stdio: "ignore" }
-          )
-
-          const result = fs.readFileSync(outPath)
-          const sticker = await makeSticker(result, false)
-
-          if (fs.existsSync(inPath)) fs.unlinkSync(inPath)
-          if (fs.existsSync(outPath)) fs.unlinkSync(outPath)
-
+          const sticker = await overlayText(imgBuffer, rawTop, rawBottom)
           return ryzu.sendMessage(from, { sticker }, { quoted: msg })
         } catch (fallbackErr) {
           console.error("[SMEME] Fallback juga gagal:", fallbackErr.message)
@@ -371,41 +389,22 @@ module.exports = {
       if (words.length < 2) return reply("Minimal 2 kata biar jadi animasi.")
 
       reply("⏳ Membuat brat animasi...")
-      await ensureTmp()
-      const files = []
       try {
-        for (let i = 0; i < words.length; i++) {
-          const text = words.slice(0, i + 1).join(" ")
-          const file = tmp(`brat_${i}.png`)
-          await genBrat(text, file)
-          files.push(file)
-        }
-
-        const listFile = tmp("list.txt")
-        const videoFile = tmp("out.mp4")
-        const listData = files.map(f => `file '${f.replace(/\\/g, "/")}'\nduration 0.45`).join("\n")
-        fs.writeFileSync(listFile, listData)
-
-        await new Promise((resolve, reject) => {
-          ffmpeg()
-            .input(listFile)
-            .inputOptions(["-f concat", "-safe 0"])
-            .outputOptions(["-pix_fmt yuv420p", "-movflags faststart"])
-            .save(videoFile)
-            .on("end", resolve)
-            .on("error", reject)
+        const videoBuffer = await withTmpDir(async (dir) => {
+          let list = ""
+          for (let i = 0; i < words.length; i++) {
+            await genBrat(words.slice(0, i + 1).join(" "), path.join(dir, `brat_${i}.png`))
+            list += `file 'brat_${i}.png'\nduration 0.45\n`
+          }
+          fs.writeFileSync(path.join(dir, "list.txt"), list)
+          await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-pix_fmt", "yuv420p", "-movflags", "faststart", "out.mp4"], { cwd: dir })
+          return fs.readFileSync(path.join(dir, "out.mp4"))
         })
-
-        const videoBuffer = fs.readFileSync(videoFile)
         const sticker = await makeSticker(videoBuffer, true)
         await ryzu.sendMessage(from, { sticker }, { quoted: msg })
       } catch (e) {
         console.error(e)
         reply("❌ Gagal membuat vbrat.")
-      } finally {
-        ;[...files, tmp("list.txt"), tmp("out.mp4")].forEach(f => {
-          if (fs.existsSync(f)) fs.unlinkSync(f)
-        })
       }
     }
 
@@ -433,8 +432,7 @@ module.exports = {
 
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")
-        const { Image } = require("node-webpmux")
-        const img = new Image()
+        const img = new webp.Image()
         await img.load(buffer)
 
         // Kosong dua-duanya = buang EXIF, jadi stiker tanpa watermark.
@@ -453,27 +451,16 @@ module.exports = {
       const quoted = getQuoted(msg)
       if (!quoted?.stickerMessage) return reply("Reply stikernya.")
 
-      await ensureTmp()
-
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")
-
-        const input = tmp(`in_${Date.now()}.webp`)
-        const output = tmp(`out_${Date.now()}.png`)
-
-        fs.writeFileSync(input, buffer)
-
-        execSync(`ffmpeg -y -loglevel error -i "${input}" "${output}"`, {
-          stdio: "ignore"
+        const image = await withTmpDir(async (dir) => {
+          const input = path.join(dir, "in.webp")
+          const output = path.join(dir, "out.png")
+          fs.writeFileSync(input, buffer)
+          await runFfmpeg(["-y", "-i", input, output])
+          return fs.readFileSync(output)
         })
-
-        const result = fs.readFileSync(output)
-
-        await ryzu.sendMessage(from, { image: result }, { quoted: msg })
-
-        fs.unlinkSync(input)
-        fs.unlinkSync(output)
-
+        await ryzu.sendMessage(from, { image }, { quoted: msg })
       } catch (e) {
         console.error(e)
         reply("❌ Gagal convert ke gambar.")
@@ -484,137 +471,16 @@ module.exports = {
     if (["tovideo", "tovid"].includes(command)) {
       const quoted = getQuoted(msg)
       if (!quoted?.stickerMessage) return reply("Reply stikernya.")
-
-      const isAnimated = quoted.stickerMessage.isAnimated
-      if (!isAnimated) return reply("Stiker yang dibalas bukan stiker animasi.")
-
-      await ensureTmp()
-
-      let inputPath, outputPath, frameDir
+      if (!quoted.stickerMessage.isAnimated) return reply("Stiker yang dibalas bukan stiker animasi.")
 
       try {
         const buffer = await downloadMedia(quoted.stickerMessage, "sticker")
-
-        const ts = Date.now()
-        inputPath = tmp(`raw_${ts}.webp`)
-        outputPath = tmp(`out_${ts}.mp4`)
-        frameDir = tmp(`frames_${ts}`)
-
-        fs.writeFileSync(inputPath, buffer)
-        fs.mkdirSync(frameDir, { recursive: true })
-
-        // ── Deteksi FPS dari webp animasi ──
-        let fps = 15
-        try {
-          const fpsRaw = execSync(
-            `ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "${inputPath}"`,
-            { encoding: "utf-8" }
-          ).trim()
-          if (fpsRaw.includes("/")) {
-            const [num, den] = fpsRaw.split("/").map(Number)
-            if (den > 0) fps = Math.round(num / den)
-          } else {
-            fps = parseInt(fpsRaw) || 15
-          }
-          if (fps < 5) fps = 10
-          if (fps > 60) fps = 30
-        } catch {}
-        console.log(`[TOVID] FPS: ${fps}`)
-
-        // ── Ekstrak dimensi asli ──
-        const dims = getDimensions(inputPath)
-        let origW = dims?.width || 512
-        let origH = dims?.height || 512
-        // libx264 butuh dimensi genap
-        const encW = origW % 2 === 0 ? origW : origW + 1
-        const encH = origH % 2 === 0 ? origH : origH + 1
-        console.log(`[TOVID] Dimensi: ${origW}x${origH} → encode ${encW}x${encH}`)
-
-        let frameCount = 0
-        try {
-          execSync(
-            `ffmpeg -y -analyzeduration 100M -probesize 100M -i "${inputPath}" -vf "scale=${encW}:${encH}:flags=lanczos,fps=${fps}" "${frameDir}/frame_%04d.png"`,
-            { stdio: "pipe" }
-          )
-          frameCount = fs.readdirSync(frameDir).filter(f => f.endsWith(".png")).length
-        } catch (ffErr) {
-          console.warn("[TOVID] ffmpeg frame extract gagal, coba metode webpmux:", ffErr.message)
-        }
-
-        // ── Fallback: ekstrak frame via node-webpmux ──
-        if (frameCount === 0) {
-          console.log("[TOVID] Mencoba ekstrak frame via node-webpmux...")
-          const webp = require("node-webpmux")
-          const img = new webp.Image()
-          await img.load(inputPath)
-
-          // node-webpmux: frames ada di img.frames untuk webp animasi
-          const frames = img.frames || []
-          if (frames.length === 0) throw new Error("Tidak ada frame yang bisa diekstrak dari webp animasi ini")
-
-          console.log(`[TOVID] Frame dari webpmux: ${frames.length}`)
-
-          // Hitung ulang fps dari frame durations
-          const durations = frames.map(f => f.delay || 100)
-          const avgDelay = durations.reduce((a, b) => a + b, 0) / durations.length
-          fps = Math.round(1000 / avgDelay)
-          if (fps < 5) fps = 10
-          if (fps > 60) fps = 30
-          console.log(`[TOVID] FPS dari delay: ${fps}`)
-
-          for (let i = 0; i < frames.length; i++) {
-            const singleImg = new webp.Image()
-            singleImg.width = img.width
-            singleImg.height = img.height
-            singleImg.data = frames[i].data
-
-            const frameBuf = await singleImg.save(null)
-            const frameWebp = path.join(frameDir, `raw_${String(i).padStart(4, "0")}.webp`)
-            const framePng = path.join(frameDir, `frame_${String(i + 1).padStart(4, "0")}.png`)
-            fs.writeFileSync(frameWebp, frameBuf)
-
-            execSync(`ffmpeg -y -i "${frameWebp}" "${framePng}"`, { stdio: "ignore" })
-            fs.unlinkSync(frameWebp)
-          }
-
-          frameCount = fs.readdirSync(frameDir).filter(f => f.endsWith(".png")).length
-        }
-
-        const frames = fs.readdirSync(frameDir).filter(f => f.endsWith(".png")).sort()
-        if (frames.length === 0) throw new Error("Tidak ada frame yang berhasil diekstrak")
-        console.log(`[TOVID] Total frame siap: ${frames.length}`)
-
-        // ── Encode frame → mp4 ──
-        execSync(
-          `ffmpeg -y -framerate ${fps} -i "${frameDir}/frame_%04d.png" \
-          -c:v libx264 -pix_fmt yuv420p -crf 18 -preset fast \
-          -vf "scale=${encW}:${encH}" \
-          -movflags +faststart "${outputPath}"`,
-          { stdio: "ignore" }
-        )
-
-        const result = fs.readFileSync(outputPath)
-        await ryzu.sendMessage(from, { video: result, mimetype: "video/mp4" }, { quoted: msg })
-
+        const video = await animatedWebpToMp4(buffer)
+        await ryzu.sendMessage(from, { video, mimetype: "video/mp4" }, { quoted: msg })
       } catch (e) {
         console.error("[TOVID ERROR]:", e.message)
         reply("❌ Gagal convert ke video. Pastikan stiker animasi valid.")
-      } finally {
-        if (frameDir && fs.existsSync(frameDir)) {
-          try {
-            fs.readdirSync(frameDir).forEach(f => {
-              try { fs.unlinkSync(path.join(frameDir, f)) } catch {}
-            })
-            fs.rmdirSync(frameDir)
-          } catch {}
-        }
-        ;[inputPath, outputPath].forEach(f => {
-          if (f && fs.existsSync(f)) {
-            try { fs.unlinkSync(f) } catch {}
-          }
-        })
       }
     }
-
   }
 }

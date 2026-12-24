@@ -6,13 +6,14 @@
     "scripts": {
         "start": "node index.js",
         "reset": "node reset_sesi.js",
-        "test": "node test/smoke_commands.js && node test/test_downloaders.js && node test/test_menu.js",
+        "test": "node test/smoke_commands.js && node test/test_downloaders.js && node test/test_menu.js && node test/test_lid.js && node test/test_logger.js && node test/test_security.js",
         "test:menu": "node test/test_menu.js",
         "test:smoke": "node test/smoke_commands.js",
         "test:dl": "node test/test_downloaders.js",
         "test:sa": "node test/test_audiosticker.js",
         "test:ytdlp": "node test/test_ytdlp.js",
-        "test:live": "node test/live_check.js"
+        "test:live": "node test/live_check.js",
+        "test:sec": "node test/test_security.js"
     },
     "dependencies": {
         "@whiskeysockets/baileys": "^6.7.16",
@@ -41,5 +42,13 @@
     "bugs": {
         "url": "https://github.com/Ryhandd/RyzuBot/issues"
     },
-    "homepage": "https://github.com/Ryhandd/RyzuBot#readme"
+    "homepage": "https://github.com/Ryhandd/RyzuBot#readme",
+    "engines": {
+        "node": ">=20.19.0"
+    },
+    "overrides": {
+        "css-what": "^8.1.0",
+        "parse5": "^8.1.1",
+        "minimatch": "^3.1.5"
+    }
 }

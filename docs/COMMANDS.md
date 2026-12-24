@@ -44,7 +44,7 @@ command), jadi yang tertulis di sini adalah yang benar-benar dikenali bot.
 | `.facebook <link>` | `.fb`, `.fbdl` | Semua | Video Facebook | |
 | `.spotify <link>` | `.sp`, `.spdl`, `.spotifydl` | Semua | Lagu Spotify | |
 | `.mediafire <link>` | `.mfdl` | Semua | File MediaFire | |
-| `.scribd <link>` | `.scribddl` | Semua | Dokumen/PDF Scribd | `BETA_KEY` (opsional) |
+| `.scribd <link>` | `.scribddl` | Semua | Dokumen/PDF Scribd | `BETABOTZ_KEY` (opsional) |
 
 > TikTok, Instagram, Facebook, dan Spotify memakai API publik pihak ketiga.
 > Kalau API itu sedang mati, command akan gagal walau bot sehat.
@@ -84,7 +84,7 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 |---|---|---|---|---|
 | `.ai <pertanyaan>` | `.tanya`, `.ask`, `.chatgpt`, `.gpt` | Semua | Tanya AI | `AI_API_KEY` |
 | `.aiimg <prompt>` | `.draw` | Semua | Buat gambar dengan AI | `HF_TOKEN` |
-| `.remini` | `.hd`, `.upscale` | Semua | Perjelas foto buram (reply foto) | |
+| `.remini` | `.hd`, `.upscale` | Semua | Perjelas foto buram (reply foto) | `BETABOTZ_KEY` |
 | `.say <teks>` | `.tts`, `.vn` | Semua | Teks jadi suara | `ELEVENLABS_API_KEY`, `VOICE_ID` |
 | `.shimi on/off` | | Semua | Chatbot Shimi (gaya gaul) | `AI_API_KEY` |
 | `.simi on/off` | | Semua | Chatbot Simi (gaya ceria) | `AI_API_KEY` |
@@ -94,7 +94,7 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 | Command | Alias | Akses | Fungsi | Butuh `.env` |
 |---|---|---|---|---|
 | `.viewonce` | `.retrieve`, `.q` | Semua | Buka pesan sekali lihat (reply pesannya) | |
-| `.who` | `.w` | Semua | Lacak pengirim asli pesan yang diteruskan | |
+| `.who` | `.w` | Semua | Kirim ulang pesan yang di-reply (riwayat 24 jam, pesan yang ditarik ikut terhapus) | |
 | `.cuaca <kota>` | `.weather` | Semua | Info cuaca | |
 | `.kurs <dari> <ke>` | `.rate` | Semua | Konversi mata uang | |
 | `.quote` | `.motivasi` | Semua | Kutipan motivasi random | |
@@ -224,7 +224,7 @@ Tiket gacha dibeli dengan `.buy gacha_ticket <jumlah>`.
 | `.demote @tag` | | Admin | Turunkan admin |
 | `.del` | `.delete`, `.d` | Admin | Hapus pesan (reply pesannya) |
 | `.hidetag <pesan>` | `.h`, `.ht` | Admin / Owner | Tag semua tanpa mention terlihat |
-| `.tagall <pesan>` | `.everyone`, `.announcement` | Grup | Tag semua member |
+| `.tagall <pesan>` | `.everyone`, `.announcement` | Admin | Tag semua member |
 | `.tagadmin` | `.admins`, `.adminlist` | Grup | Tag semua admin |
 | `.list` | `.members` | Grup | Status registrasi member |
 
