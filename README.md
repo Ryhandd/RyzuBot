@@ -6,7 +6,7 @@
 Downloader, sticker, AI, game, RPG, dan alat admin grup dalam satu bot.
 
 [![Version](https://img.shields.io/badge/version-2.5.0-blue?style=flat-square)](package.json)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20.19-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Baileys](https://img.shields.io/badge/Baileys-6.x-25D366?style=flat-square&logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
 [![MongoDB](https://img.shields.io/badge/MongoDB-session%20backup-47A248?style=flat-square&logo=mongodb&logoColor=white)](https://www.mongodb.com/atlas)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](LICENSE)
@@ -74,10 +74,10 @@ Cara lain: balas pesan menu dengan angka, atau ketik langsung `.menu games`, `.m
 
 ### Persyaratan
 
-- **Node.js 18+** (disarankan 22)
+- **Node.js 20.19+** (disarankan 22)
 - **MongoDB**, misalnya [MongoDB Atlas](https://www.mongodb.com/atlas) versi gratis
 - **Nomor WhatsApp** khusus untuk bot
-- FFmpeg sudah ikut terpasang lewat `ffmpeg-static`, dan yt-dlp diunduh otomatis ke `./bin` saat pertama dipakai
+- FFmpeg sudah ikut terpasang lewat `ffmpeg-static` (khusus cadangan `.smeme` butuh `ffmpeg` sistem), dan yt-dlp diunduh otomatis ke `./bin` saat pertama dipakai
 
 ### Instalasi
 
@@ -111,7 +111,7 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 | Variabel | Keterangan |
 |---|---|
 | `BOT_NUMBER` | Nomor bot, angka saja dengan kode negara (`6281234567890`) |
-| `OWNER_NUMBERS` | Nomor owner, pisahkan dengan koma (`628111,628222`) |
+| `OWNER_NUMBERS` | Nomor owner lengkap dengan kode negara, pisahkan dengan koma (`6281234567890,6289876543210`) |
 | `LOGIN_METHOD` | `pairing` atau `qr` |
 | `MONGO_URI` | Connection string MongoDB (`mongodb+srv://...`) |
 | `AI_API_KEY` | API key AI (dipakai `.ai`, `.shimi`, `.simi`) |
@@ -123,8 +123,9 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 |---|---|
 | `AI_BASE_URL`, `AI_MODEL` | Endpoint dan model AI (default ada di `.env.example`) |
 | `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Fallback AI |
-| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`) |
-| `BETA_KEY` | `.scribd` |
+| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`). `BETABOTZ_KEY` juga wajib untuk `.remini` |
+| `AI_DAILY_PER_USER`, `AI_DAILY_TOTAL` | Batas pemakaian AI per hari (default 30 per orang, 500 total) |
+| `HISTORY_HOURS` | Lama riwayat pesan untuk `.w` disimpan, default 24 jam |
 | `VELIXS_KEY` | `.translate`, `.id` |
 | `HF_TOKEN` | `.aiimg` |
 | `ELEVENLABS_API_KEY`, `VOICE_ID` | `.say` (text-to-speech) |
@@ -187,6 +188,7 @@ cd /opt/ryzubot/RyzuBot && git pull && npm install --omit=dev && sudo systemctl 
 | Perintah | Isi |
 |---|---|
 | `npm test` | Smoke test **semua command dan alias** (offline), test menu, dan test downloader dengan API palsu |
+| `npm run test:sec` | Regresi keamanan dan data RPG (offline) |
 | `npm run test:live` | Cek **live** semua API pihak ketiga dari server/PC bot, untuk melihat provider mana yang hidup atau mati |
 | `npm run test:ytdlp` | Cek yt-dlp terpasang dan bisa download serta konversi ke MP3 |
 | `npm run test:sa` | Test lengkap sticker bersuara (`.sa`) |

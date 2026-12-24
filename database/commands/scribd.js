@@ -17,8 +17,8 @@ module.exports = {
 
     // Dapatkan key dari env atau gunakan fallback default
     const keys = [
+      process.env.BETABOTZ_KEY,
       process.env.BETA_KEY,
-      "Btz-pUjTd",
       "lann"
     ].filter(Boolean)
 
@@ -29,7 +29,7 @@ module.exports = {
       const api = `https://api.betabotz.eu.org/api/download/scribd?url=${encodeURIComponent(fixedUrl)}&apikey=${key}`
       
       try {
-        console.log(`[SCRIBD] Mencoba download dengan key: ${key}...`)
+        console.log(`[SCRIBD] Mencoba download ...`)
         const res = await axios.get(api, { timeout: 35000 })
 
         if (res.data && res.data.status) {
@@ -63,12 +63,12 @@ module.exports = {
         }
       } catch (e) {
         lastError = e
-        console.log(`[SCRIBD] Key ${key} gagal:`, e.message)
+        console.log(`[SCRIBD] Gagal:`, e.message)
       }
     }
 
     if (!success) {
-      console.error("SCRIBD FINAL ERROR:", lastError)
+      console.error("SCRIBD FINAL ERROR:", lastError?.message)
       
       let errMsg = "❌ Gagal mengunduh Scribd.\n\n"
       if (lastError && lastError.message && lastError.message.includes("whitelist")) {

@@ -19,6 +19,9 @@ module.exports = {
   alias: ["hd", "upscale"],
   async execute({ ryzu, m, from, reply }) {
     try {
+      const apiKey = process.env.BETABOTZ_KEY || process.env.BETA_KEY
+      if (!apiKey) return reply("❌ Fitur ini belum aktif: BETABOTZ_KEY belum diisi di .env bot.")
+
       const img = extractImage(m)
       if (!img) return reply("❌ Kirim / Reply gambar dengan caption *.remini*")
 
@@ -34,7 +37,7 @@ module.exports = {
       const base64 = buffer.toString("base64")
 
       // request ke API Betabotz Remini-v2
-      const apiUrl = `https://api.betabotz.eu.org/api/tools/remini-v2?apikey=Btz-pUjTd`
+      const apiUrl = `https://api.betabotz.eu.org/api/tools/remini-v2?apikey=${encodeURIComponent(apiKey)}`
 
       const res = await axios.post(apiUrl, {
         image: base64
@@ -55,7 +58,7 @@ module.exports = {
       }, { quoted: m })
 
     } catch (e) {
-      console.error(e)
+      console.error("[REMINI]", e.message) // objek error axios memuat URL berisi API key
       reply("❌ Upscale gagal.")
     }
   }

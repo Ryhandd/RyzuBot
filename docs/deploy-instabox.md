@@ -70,8 +70,7 @@ pakai fallback):
 
 | Variabel | Dipakai oleh |
 |---|---|
-| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | `.play`, `.ytmp3`, `.ytmp4` |
-| `BETA_KEY` | `.scribd` |
+| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | `.play`, `.ytmp3`, `.ytmp4` (`BETABOTZ_KEY` juga untuk `.remini` dan `.scribd`) |
 | `VELIXS_KEY` | `.translate`, `.id` |
 | `HF_TOKEN` | `.aiimg` |
 | `ELEVENLABS_API_KEY`, `VOICE_ID` | `.say` |
