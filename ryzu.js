@@ -6,18 +6,24 @@ const axios = require("axios")
 // Timeout default untuk semua request HTTP command (dulu tanpa timeout → command bisa
 // menggantung selamanya kalau API pihak ketiga tidak merespons)
 axios.defaults.timeout = axios.defaults.timeout || 60000
-const { exec } = require("child_process")
 const similarity = require("similarity")
 const chalk = require("chalk")
 
 const chessHandler = require("./lib/chess/handler.js")
 const { aiChat, cleanAiText } = require("./lib/ai.js")
-const { db, initDB } = require("./lib/db.js")
+const { db, initDB, forgetMessage } = require("./lib/db.js")
+const mongoose = require("mongoose")
 const { connect, User } = require("./lib/mongo")
+const { createRpgStore } = require("./lib/rpgStore")
+const { parseOwnerNumbers } = require("./lib/owner")
+const { hitLimit } = require("./lib/rateLimit")
+const dura = require("./lib/durability")
+const { migrateGachaItems } = require("./lib/inventory")
+const { handleSuitChoice } = require("./lib/suit")
+const { guardSocket } = require("./lib/safeMedia")
 const { logger } = require("./lib/logger")
 const jidUtil = require("./lib/jid")
 const logCmd = logger("CMD")
-const logDb = logger("DB")
 const logBoot = logger("BOOT")
 
 const { downloadContentFromMessage, jidDecode } = require("@whiskeysockets/baileys")
@@ -33,16 +39,19 @@ const getMediaType = (message) => {
 global.chessGames = global.chessGames || {}
 global.shimiCooldown = {}
 global.simiCooldown = {}
-global.msgHistory = {}
 global.suit = global.suit || {}
 global.shimi = global.shimi || {}
 global.simi = global.simi || {}
 global.rpg = {}
+// Room game disimpan di sini, bukan di socket, supaya tidak hilang saat reconnect
+global.gameRooms = global.gameRooms || { game: {}, ttt: {}, werewolf: {} }
 
-const ownerContacts = (process.env.OWNER_NUMBERS || "").split(",").filter(Boolean)
-const dbPath = "./database/userRPG.json"
-
-if (!fs.existsSync("./database")) fs.mkdirSync("./database")
+const store = createRpgStore({
+  User,
+  isConnected: () => mongoose.connection.readyState === 1,
+  dbPath: "./database/userRPG.json",
+  log: logger("DB")
+})
 
 global.SHIMI_PROMPT = `Kamu adalah SHIMI. Kepribadian: Feminim, Slayy, Gaul, Bestie vibes, Ramah dan playful. Gaya bicara: Bahasa Indonesia gaul, santai, jawaban singkat. Panggilan favorit ke user: "bestiee". Usahakan setiap balasan diakhiri dengan kata "bestiee". Emoji: 🥰 😘 🤭 😍 😋 😜 ❤ 💋 💅 🤣 💖 😭 😱`
 global.SIMI_PROMPT = `Kamu adalah SIMI. Kepribadian: Ceria, polos, menggemaskan, ramah. Gaya bicara: Kalimat pendek, bahasa sederhana, nada ceria, pakai emoji 😊✨🐻. Jangan pakai kata kasar. Fokus jawab sesuai pertanyaan.`
@@ -56,33 +65,8 @@ const decodeJid = (jid) => {
   return jid
 }
 
-// true kalau userRPG.json rusak DAN gagal dicadangkan: jangan timpa file
-// aslinya sampai owner memperbaikinya, supaya data lama masih bisa dipulihkan.
-let localWriteBlocked = false
-const writeLocalRPG = () => {
-  if (localWriteBlocked) return
-  fs.writeFileSync(dbPath, JSON.stringify(global.rpg, null, 2))
-}
-
 const funcs = {
-  saveRPG: async (userId) => {
-    try {
-      const mongoose = require("mongoose")
-      if (mongoose.connection.readyState === 1) {
-        if (userId && global.rpg[userId]) {
-          await User.findByIdAndUpdate(userId, { _id: userId, data: global.rpg[userId] }, { upsert: true, returnDocument: 'after' })
-        } else {
-          for (const [id, data] of Object.entries(global.rpg)) {
-            await User.findByIdAndUpdate(id, { _id: id, data }, { upsert: true })
-          }
-        }
-      }
-      writeLocalRPG()
-    } catch (e) {
-      logDb.throttle("error", "saveRPG", 60 * 1000, `saveRPG gagal (user=${userId || "semua"}), simpan ke JSON lokal:`, e.message)
-      try { writeLocalRPG() } catch (_) {}
-    }
-  },
+  saveRPG: (userId) => store.save(userId),
 
   // Pindahkan data RPG yang tersimpan dengan kunci LID (@lid) ke kunci nomor HP.
   // Tanpa argumen: migrasi semua LID yang pemetaannya sudah diketahui.
@@ -94,21 +78,8 @@ const funcs = {
       moved = jidUtil.migrateAll(global.rpg)
     }
     if (!moved.length) return moved
-    for (const [lid, pn] of moved) logDb.info(`Data user ${lid} dipindah ke ${pn}`)
-    ;(async () => {
-      try {
-        const mongoose = require("mongoose")
-        if (mongoose.connection.readyState === 1) {
-          for (const [lid, pn] of moved) {
-            await User.findByIdAndUpdate(pn, { _id: pn, data: global.rpg[pn] }, { upsert: true })
-            await User.deleteOne({ _id: lid })
-          }
-        }
-        writeLocalRPG()
-      } catch (e) {
-        logDb.warn("Migrasi LID -> nomor HP gagal disimpan:", e.message)
-      }
-    })()
+    for (const [lid, pn] of moved) logBoot.info(`Data user ${lid} dipindah ke ${pn}`)
+    store.moveKeys(moved).catch((e) => logBoot.warn("Migrasi LID -> nomor HP gagal disimpan:", e.message))
     return moved
   },
 
@@ -137,13 +108,11 @@ const funcs = {
         lastDaily: 0, lastWeekly: 0, lastMonthly: 0, lastYearly: 0,
         lastMaling: 0, lastRampok: 0
       }
+      if (process.env.MONGO_URI && !store.isSynced()) global.rpg[s]._offlineNew = true
       funcs.saveRPG(s).catch(() => {})
     }
     const u = global.rpg[s]
     if (!u.durability) u.durability = { sword: 0, armor: 0, rod: 0 }
-    for (const k of ["sword", "armor", "rod"]) {
-      if (typeof u.durability[k] !== "number") u.durability[k] = 0
-    }
     const tierMap = ["stone", "iron", "gold", "diamond", "netherite"]
     for (const eq of ["sword", "armor", "rod"]) {
       if (typeof u[eq] === "number") u[eq] = tierMap[u[eq] - 1] || null
@@ -152,10 +121,12 @@ const funcs = {
     for (const eq of ["sword", "armor", "rod"]) {
       if (!validTier.includes(u[eq])) u[eq] = null
     }
-    const maxDura = { stone: 80, iron: 120, gold: 160, diamond: 220, netherite: 300 }
+    // Hanya isi durability yang belum pernah ada. Nilai 0 berarti rusak dan harus
+    // di-.repair, jangan diisi ulang di sini.
     for (const eq of ["sword", "armor", "rod"]) {
-      if (u[eq] && u.durability[eq] === 0) u.durability[eq] = maxDura[u[eq]]
+      if (typeof u.durability[eq] !== "number") u.durability[eq] = u[eq] ? dura.max(u[eq]) : 0
     }
+    migrateGachaItems(u)
     if (!Array.isArray(u.gacha_history)) u.gacha_history = []
     if (!Array.isArray(u.investasi)) u.investasi = []
     const defaults = { premiumTime: 0, lotre: 0, lastDaily: 0, lastWeekly: 0, lastMonthly: 0, lastYearly: 0, afk: 0, afkReason: "" }
@@ -164,15 +135,16 @@ const funcs = {
     }
   },
 
-  downloadMedia: async (media, type) => {
+  downloadMedia: async (media, type, maxBytes = 50 * 1024 * 1024) => {
     // Kumpulkan chunk lalu Buffer.concat SEKALI — menghindari O(n²) copy
     // dan churn GC pada media besar (memory leak di host RAM terbatas).
     const stream = await downloadContentFromMessage(media, type)
     const chunks = []
     let size = 0
     for await (const chunk of stream) {
-      chunks.push(chunk)
       size += chunk.length
+      if (size > maxBytes) throw new Error(`File terlalu besar (maks ${Math.round(maxBytes / 1024 / 1024)} MB)`)
+      chunks.push(chunk)
     }
     return Buffer.concat(chunks, size)
   },
@@ -234,44 +206,18 @@ async function init() {
     console.error("Local SQLite DB failed to initialize:", err.message)
   }
 
+  store.loadLocal()
+  // Berlaku juga kalau MongoDB baru tersambung belakangan
+  mongoose.connection.on("connected", () => {
+    store.sync().catch((e) => logBoot.warn("Sinkronisasi data RPG ke MongoDB gagal:", e.message))
+  })
+  if (process.env.MONGO_URI) setInterval(() => connect().catch(() => {}), 5 * 60 * 1000).unref()
   try {
     const ok = await connect()
     if (!ok) throw new Error("MongoDB tidak tersambung (lihat log [MONGO] di atas)")
-    const users = await User.find({})
-    for (const u of users) {
-      if (u._id !== "__sesi__") global.rpg[u._id] = u.data
-    }
-    console.log(`✅ Loaded ${users.length} users dari MongoDB`)
-    if (fs.existsSync(dbPath)) {
-      try {
-        const localData = JSON.parse(fs.readFileSync(dbPath))
-        for (const [id, data] of Object.entries(localData)) {
-          if (!global.rpg[id]) global.rpg[id] = data
-        }
-      } catch (_) {}
-    }
+    await store.sync()
   } catch (e) {
     logBoot.warn(`Data user dimuat dari JSON lokal, bukan MongoDB: ${e.message}`)
-    if (fs.existsSync(dbPath)) {
-      try {
-        global.rpg = JSON.parse(fs.readFileSync(dbPath))
-        logBoot.info(`Loaded ${Object.keys(global.rpg).length} users dari ${dbPath}`)
-      } catch (err) {
-        // Amankan file asli dulu supaya tidak tertimpa data kosong saat saveRPG.
-        const backup = `${dbPath}.corrupt-${Date.now()}`
-        try {
-          fs.copyFileSync(dbPath, backup)
-          logBoot.error(`${dbPath} rusak/tidak bisa dibaca, salinan disimpan di ${backup}, mulai dengan data kosong:`, err.message)
-        } catch (copyErr) {
-          localWriteBlocked = true
-          logBoot.error(
-            `${dbPath} rusak dan gagal dicadangkan (${copyErr.message}). ` +
-            "File TIDAK akan ditimpa; data RPG baru hanya tersimpan di MongoDB sampai file diperbaiki:",
-            err.message
-          )
-        }
-      }
-    }
   }
   await readCommands()
 }
@@ -294,20 +240,33 @@ const simiFastReply = {
   "kamu siapa": "aku simi 😊", "siapa kamu": "aku simi, temennyaa kamu ✨",
 }
 
-const cooldowns = new Set()
-
 // Cache JID owner (termasuk LID-nya). Pemetaan LID -> nomor HP ada di lib/jid.js
 const ownerJidCache = new Set()
-const ownerNumbers = ownerContacts.map(v => v.trim().replace(/[^0-9]/g, ""))
+const ownerNumbers = parseOwnerNumbers(process.env.OWNER_NUMBERS)
+if (!ownerNumbers.length) logBoot.warn("OWNER_NUMBERS kosong atau tidak valid: tidak ada yang dianggap owner")
+
+// Command yang memakai kuota AI berbayar
+const AI_COMMANDS = new Set(["ai", "aiimg", "say", "remini"])
+// Command yang hak aksesnya wajib dicek ke WhatsApp saat itu juga, bukan dari cache
+const ADMIN_COMMANDS = new Set(["adduser", "kick", "promote", "demote", "del", "hidetag", "tagall"])
+
+const isAdminRole = (p) => p.admin === "admin" || p.admin === "superadmin" || p.admin === true
+const isAdminOf = (participants, ...ids) => {
+  const known = ids.filter(Boolean)
+  return participants.some((p) => isAdminRole(p) && (
+    known.includes(jidUtil.participantJid(p)) || known.includes(jidUtil.normalizeJid(p.id)) ||
+    known.includes(jidUtil.participantLid(p))
+  ))
+}
 
 // Kirim error ke owner via WA, maksimal 1x per 10 menit per jenis error
 // supaya error berulang tidak membanjiri chat owner (dan memicu spam-check WA).
 const ownerNotified = new Map()
 let ownerSock = null
 function notifyOwner(text, key) {
-  const to = ownerContacts[0]
+  const to = ownerNumbers[0]
   if (!to || !ownerSock || process.env.NOTIFY_OWNER_ERRORS === "false") return
-  const jid = to.includes("@") ? to : to.replace(/[^0-9]/g, "") + "@s.whatsapp.net"
+  const jid = to + "@s.whatsapp.net"
   const now = Date.now()
   if (now - (ownerNotified.get(key) || 0) < 10 * 60 * 1000) return
   ownerNotified.set(key, now)
@@ -319,9 +278,13 @@ function notifyOwner(text, key) {
 
 module.exports = async function ryzuHandler(ryzu, m) {
   ownerSock = ryzu
+  guardSocket(ryzu)
   try {
     const msg = m.messages[0]
     if (!msg || !msg.message) return
+    // Chat dengan pesan sementara membungkus isi pesan. Dibuka sekali di sini supaya
+    // semua command (balasan game, sticker, .del, dst.) membaca bentuk yang sama.
+    if (msg.message.ephemeralMessage?.message) msg.message = msg.message.ephemeralMessage.message
 
     const msgId = msg.key.id
     const from = msg.key.remoteJid
@@ -334,7 +297,8 @@ module.exports = async function ryzuHandler(ryzu, m) {
     if (isGroup) {
       sender = msg.key.participant || msg.participant || msg.key.remoteJid
     } else {
-      sender = msg.key.remoteJid
+      // Pesan dari HP nomor bot sendiri: pengirimnya bot, bukan lawan chat
+      sender = (msg.key.fromMe && (ryzu.user?.id || ryzu.authState?.creds?.me?.id)) || msg.key.remoteJid
     }
 
     // Pelajari pasangan LID <-> nomor HP dari key pesan (senderPn/participantPn)
@@ -388,15 +352,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
             if (pLid) ownerJidCache.add(pLid)
           }
         }
-        const isUserAdmin = (p) => p.admin === "admin" || p.admin === "superadmin" || p.admin === true
         senderId = await jidUtil.resolveJid(rawSenderId, ryzu)
-        const isMe = (p, ...ids) => {
-          const ids2 = ids.filter(Boolean)
-          return ids2.includes(jidUtil.participantJid(p)) || ids2.includes(jidUtil.normalizeJid(p.id)) ||
-            ids2.includes(jidUtil.participantLid(p))
-        }
-        isAdmin = participants.some((p) => isMe(p, senderId, jidUtil.normalizeJid(rawSenderId)) && isUserAdmin(p))
-        isBotAdmin = participants.some((p) => isMe(p, botId, botLid) && isUserAdmin(p))
+        isAdmin = isAdminOf(participants, senderId, jidUtil.normalizeJid(rawSenderId))
+        isBotAdmin = isAdminOf(participants, botId, botLid)
       }
     }
 
@@ -406,16 +364,12 @@ module.exports = async function ryzuHandler(ryzu, m) {
     if (jidUtil.isLid(rawSenderId) && !jidUtil.isLid(senderId)) {
       funcs.migrateLidUsers(jidUtil.normalizeJid(rawSenderId), senderId)
     }
-    const resolvedNum = jidUtil.userPart(senderId).replace(/[^0-9]/g, "")
+    const resolvedNum = jidUtil.isLid(senderId) ? "" : jidUtil.userPart(senderId).replace(/[^0-9]/g, "")
 
     const isCreator =
       ownerJidCache.has(senderId) ||                          // JID sudah dikenal owner
       ownerJidCache.has(jidUtil.normalizeJid(rawSenderId)) || // LID owner yang sudah dikenal
-      ownerNumbers.includes(resolvedNum) ||                   // Nomor resolved cocok
-      (resolvedNum.length >= 8 && (
-        ownerNumbers.some(o => resolvedNum.endsWith(o)) ||    // Suffix match (62xxx vs 0xxx)
-        ownerNumbers.some(o => o.endsWith(resolvedNum))       // Reverse suffix
-      ))
+      ownerNumbers.includes(resolvedNum)                      // Nomor lengkap harus sama persis
 
     const _baseMsg = msg.message?.ephemeralMessage?.message || msg.message
     let rawText = (
@@ -499,35 +453,39 @@ module.exports = async function ryzuHandler(ryzu, m) {
       }
     }
 
-    const reply = (teks, options = {}) => {
+    // "@628xxx" di teks hanya jadi tag kalau nomornya ada di `mentions`
+    const mentionsIn = (teks) => [...teks.matchAll(/@(\d{7,20})\b/g)].map(([, num]) => {
+      const lid = `${num}@lid`
+      const isLid = participants.some((p) => jidUtil.participantLid(p) === lid) || !!global.rpg[lid]
+      return isLid ? lid : `${num}@s.whatsapp.net`
+    })
+
+    const reply = (teks, { mentions, contextInfo, ...options } = {}) => {
       if (!teks) return
-      return sendMsg({ text: String(teks), contextInfo: { linkPreview: false, ...(options?.contextInfo || {}) } }, options)
+      const text = String(teks)
+      const tagged = mentions || mentionsIn(text)
+      return sendMsg({
+        text,
+        ...(tagged.length ? { mentions: tagged } : {}),
+        contextInfo: { linkPreview: false, ...(contextInfo || {}) }
+      }, options)
     }
 
-    // === MEDIA ===
-    const mediaType = getMediaType(msg.message)
-    let mediaPath = null
-    if (mediaType) {
-      try {
-        const extMap = { image: "jpg", video: "mp4", sticker: "webp" }
-        const buffer = await funcs.downloadMedia(msg.message[`${mediaType}Message`], mediaType)
-        const dir = path.join(__dirname, "media", mediaType)
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-        mediaPath = path.join(dir, `${msgId}.${extMap[mediaType]}`)
-        fs.writeFileSync(mediaPath, buffer)
-      } catch (_) {}
-    }
-
-    // === SQLITE ===
+    // === RIWAYAT PESAN (dipakai .w) ===
+    // Media tidak diunduh di sini, cukup simpan referensinya. File baru diambil
+    // kalau .w benar-benar dipakai.
     try {
-      await db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, sender, text, media_type, media_path, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(msgId, from, senderId, rawText, mediaType, mediaPath, Date.now())
-    } catch (_) {}
-
-    // === HISTORY ===
-    global.msgHistory[from] = global.msgHistory[from] || []
-    global.msgHistory[from].push({ id: msgId, sender: senderId, text: rawText, timestamp: Date.now() })
-    if (global.msgHistory[from].length > 50) global.msgHistory[from].shift()
+      const mediaType = getMediaType(msg.message)
+      const media = mediaType ? msg.message[`${mediaType}Message`] : null
+      const mediaRef = media?.mediaKey ? JSON.stringify({
+        url: media.url, directPath: media.directPath, mimetype: media.mimetype,
+        mediaKey: Buffer.from(media.mediaKey).toString("base64")
+      }) : null
+      await db.prepare(`INSERT OR IGNORE INTO messages (id, chat_id, sender, text, media_type, media_ref, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(msgId, from, senderId, rawText, mediaType, mediaRef, Date.now())
+    } catch (e) {
+      logCmd.throttle("warn", "history", 10 * 60 * 1000, "Gagal menyimpan riwayat pesan:", e.message)
+    }
 
     // === PARSING ===
     const body = rawText
@@ -543,14 +501,27 @@ module.exports = async function ryzuHandler(ryzu, m) {
     // === INIT USER ===
     funcs.checkUser(senderId)
 
+    // true = boleh lanjut. Kalau dibatasi, user diberi tahu sekali lalu didiamkan.
+    const withinLimit = (ai = false) => {
+      if (isCreator) return true
+      const limited = hitLimit({ sender: senderId, chat: from, ai })
+      if (limited?.text) reply(limited.text)
+      return !limited
+    }
+
     // === BOT TRIGGER ===
     if (!isCmd && (bodyLow === "bot" || bodyLow === "ryzu" || bodyLow === "ryzubot")) {
+      if (!withinLimit()) return
       return reply("RyzuBot disini!\nKetik *.menu* untuk daftar perintah.");
     }
 
     // === CHESS ===
-    const chessHandled = await chessHandler({ from, sender: senderId, text, reply })
+    const isReplyMsg = !!_baseMsg?.extendedTextMessage?.contextInfo?.stanzaId
+    const chessHandled = await chessHandler({ from, sender: senderId, text, reply, isReply: isReplyMsg })
     if (chessHandled) return
+
+    // === SUIT (pilihan dikirim lewat chat pribadi) ===
+    if (!isGroup && !isCmd && await handleSuitChoice({ ryzu, sender: senderId, text: bodyLow, reply })) return
 
     // mentionedJid bisa berisi LID (@lid) -> ubah ke nomor HP asli
     const rawMentionUser = _baseMsg?.extendedTextMessage?.contextInfo?.mentionedJid || []
@@ -574,6 +545,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
         quoted.viewOnceMessageV2Extension?.message ||
         quoted.viewOnceMessageV2?.message ||
         quoted.viewOnceMessage?.message ||
+        quoted.documentWithCaptionMessage?.message ||
         quoted
       : null
 
@@ -587,6 +559,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
       global.shimiCooldown[senderId] = now
       // Anti-ban: SHIMI tidak membalas setiap pesan agar tidak terlihat bot agresif
       if (Math.random() < 0.4) return
+      if (!withinLimit(true)) return
       const out = await aiChat({
         system: global.SHIMI_PROMPT,
         messages: [{ role: "user", content: text }],
@@ -605,6 +578,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
       if (now - (global.simiCooldown[senderId] || 0) < 3000) return
       global.simiCooldown[senderId] = now
       if (Math.random() < 0.4) return
+      if (!withinLimit(true)) return
       const out = await aiChat({
         system: global.SIMI_PROMPT,
         messages: [{ role: "user", content: text }],
@@ -615,13 +589,13 @@ module.exports = async function ryzuHandler(ryzu, m) {
     }
 
     // === GAME OBJECTS ===
-    if (!ryzu.game) ryzu.game = {}
-    if (!ryzu.ttt) ryzu.ttt = {}
-    if (!ryzu.suit) ryzu.suit = {}
+    if (!ryzu.game) ryzu.game = global.gameRooms.game
+    if (!ryzu.ttt) ryzu.ttt = global.gameRooms.ttt
+    if (!ryzu.werewolf) ryzu.werewolf = global.gameRooms.werewolf
 
     // === TIC TAC TOE ===
     if (ryzu.ttt?.[from] && Object.keys(ryzu.ttt[from]).length > 0) {
-      let isReplyId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+      let isReplyId = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId;
       if (isReplyId && ryzu.ttt[from][isReplyId]) {
         const room = ryzu.ttt[from][isReplyId];
         
@@ -632,6 +606,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
           
           room.board[nomor] = senderId === room.p1 ? "X" : "O";
           room.turn = senderId === room.p1 ? room.p2 : room.p1;
+          room.lastMove = Date.now();
           
           const WIN_LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
           const checkWin = (b) => {
@@ -692,7 +667,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
     // === GAME HANDLER ===
     if (ryzu.game[from] && Object.keys(ryzu.game[from]).length > 0 && body) {
 
-      let isReplyId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId; 
+      let isReplyId = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId; 
       let activeGames = Object.values(ryzu.game[from]);
       let room = null;
 
@@ -724,8 +699,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
           if (!isPremium && user.limit <= 0) return reply("❌ Limit habis!");
           if (!isPremium) { user.limit -= 1; funcs.saveRPG(senderId).catch(() => {}); }
           if (room.deskripsi) return reply(`💡 *PETUNJUK*\n\n${room.deskripsi}`);
-          const jaw = Array.isArray(room.jawaban) ? room.jawaban : room.jawaban;
-          const clue = jaw.replace(/[a-zA-Z]/g, (c, i) => i === 0 || jaw[i - 1] === " " ? c : "_");
+          const jaw = Array.isArray(room.jawaban) ? room.jawaban[0] : room.jawaban;
+          // Angka ikut ditutup, kalau tidak hint soal matematika = jawabannya
+          const clue = jaw.replace(/[a-zA-Z0-9]/g, (c, i) => i === 0 || jaw[i - 1] === " " ? c : "_");
           return reply(`💡 *HINT*\n\n${clue.toUpperCase()}`);
         }
 
@@ -787,11 +763,8 @@ module.exports = async function ryzuHandler(ryzu, m) {
             }
           } else {
             const targetJawaban = room.jawaban;
-            let benar = Array.isArray(targetJawaban)
-              ? targetJawaban.some((j) => bodyLow === j || similarity(bodyLow, j) >= 0.75)
-              : bodyLow === targetJawaban || similarity(bodyLow, targetJawaban) >= 0.75;
-
-            const getSimilarity = (ans, input) => similarity(input, ans)
+            // Jawaban angka harus tepat: "1234" dan "1235" 75% mirip tapi salah
+            const getSimilarity = (ans, input) => (room.tipe === "math" ? 0 : similarity(input, ans))
 
             let maxSim = 0
 
@@ -828,6 +801,22 @@ module.exports = async function ryzuHandler(ryzu, m) {
     if (isCmd) {
       const cmd = commands.get(commandName) || [...commands.values()].find((x) => x.alias?.includes(commandName))
       if (!cmd) return
+      if (!withinLimit(AI_COMMANDS.has(cmd.name))) return
+
+      // Admin yang baru dicopot langsung kehilangan akses: ambil data grup terbaru.
+      // Kalau gagal diambil, anggap bukan admin.
+      if (isGroup && ADMIN_COMMANDS.has(cmd.name)) {
+        try {
+          groupMetadata = await ryzu.groupMetadata(from)
+          global.groupCache.set(from, { data: groupMetadata, time: Date.now() })
+          participants = groupMetadata.participants || []
+          isAdmin = isAdminOf(participants, senderId, jidUtil.normalizeJid(rawSenderId))
+          isBotAdmin = isAdminOf(participants, botId, botLid)
+        } catch (err) {
+          isAdmin = false
+          logCmd.warn(`Gagal cek admin terbaru di ${from}:`, err.message)
+        }
+      }
 
       const user = global.rpg[senderId]
 
@@ -893,7 +882,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
         ryzu, m, msg, from, sender: senderId, pushname, body, args, q, prefix,
         command: commandName, isGroup, isCreator, isAdmin, isBotAdmin, participants: ctxParticipants,
         groupMetadata, mentionUser, rawMentionUser, rawQuotedUser, quoted: quotedMsg, quotedMsgCtx: _ctxInfo, quotedUser, reply, funcs,
-        axios, exec, user, isPremium
+        axios, user, isPremium
       }
 
       const startedAt = Date.now()
@@ -925,3 +914,16 @@ module.exports = async function ryzuHandler(ryzu, m) {
 }
 
 module.exports.ready = ready
+
+// Dipanggil index.js sekali untuk setiap socket baru
+module.exports.bindEvents = (sock) => {
+  const dropGroup = (id) => global.groupCache?.delete(id)
+  sock.ev.on("group-participants.update", (u) => dropGroup(u?.id))
+  sock.ev.on("groups.update", (list) => { for (const g of list || []) dropGroup(g.id) })
+  // Pesan yang ditarik pengirimnya ikut dihapus dari riwayat
+  sock.ev.on("messages.update", (list) => {
+    for (const { key, update } of list || []) {
+      if (update?.message === null) forgetMessage(key.remoteJid, key.id)
+    }
+  })
+}

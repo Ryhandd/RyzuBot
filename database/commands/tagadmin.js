@@ -1,12 +1,13 @@
 module.exports = {
     name: "tagadmin",
     alias: ["admins", "adminlist"],
-    execute: async ({ ryzu, from, reply, participants, groupMetadata, msg, sender: senderPn }) => {
+    execute: async ({ ryzu, from, reply, participants, groupMetadata, msg, isGroup, sender: senderPn }) => {
+        if (!isGroup) return reply("❌ Khusus grup.");
         try {
             const metadata = groupMetadata || await ryzu.groupMetadata(from);
 
             const groupAdmins = participants
-                .filter(v => v.admin !== null)
+                .filter(v => v.admin)
                 .map(v => v.id);
 
             // participants[].id sudah berupa nomor HP (lihat ryzu.js); owner dari

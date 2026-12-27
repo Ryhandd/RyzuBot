@@ -340,7 +340,8 @@ async function integration() {
   assert.ok(interactiveOf(sock.relayed[0]).body.text.includes("GAMES"), "kategori games")
 
   let n = 0
-  const send = (message) => handler(full, { type: "notify", messages: [{
+  const { _reset: resetLimit } = require(path.join(ROOT, "lib", "rateLimit"))
+  const send = (message) => resetLimit() || handler(full, { type: "notify", messages: [{
     key: { id: "IN" + (++n), remoteJid: GROUP, participant: USER, fromMe: false },
     pushName: "Tester", messageTimestamp: Math.floor(Date.now() / 1000), message
   }] })

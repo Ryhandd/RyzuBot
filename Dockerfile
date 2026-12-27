@@ -1,14 +1,14 @@
 FROM node:22-slim
 
-# ffmpeg-static dipakai untuk konversi audio/sticker
+# ffmpeg + font dipakai .smeme (teks di gambar); konversi lain memakai ffmpeg-static
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY . .
 

@@ -1,69 +1,29 @@
-const fs = require("fs")
 const { db } = require("../../lib/db.js")
 
 module.exports = {
   name: "who",
   alias: ["w"],
-  execute: async ({ ryzu, from, msg, reply }) => {
+  execute: async ({ ryzu, from, msg, reply, funcs }) => {
+    const id = msg.message?.extendedTextMessage?.contextInfo?.stanzaId
+    if (!id) return reply("Reply pesan dulu.")
 
-    let ctx = msg.message?.extendedTextMessage?.contextInfo
-    if (!ctx?.stanzaId) return reply("Reply pesan dulu.")
+    // chat_id ikut dicek supaya pesan dari chat lain tidak bisa dibuka
+    const data = db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, from)
+    if (!data) return reply("❌ Pesan tidak ditemukan.")
 
-    let currentId = ctx.stanzaId
-    let targetMessage = null
-
-    while (currentId) {
-      const data = db.prepare(`
-        SELECT * FROM messages
-        WHERE id = ?
-      `).get(currentId)
-
-      if (!data) break
-
-      targetMessage = data
-
-      let raw = null
+    if (data.media_type && data.media_ref) {
       try {
-        raw = JSON.parse(data.text || "")
-      } catch {
-        raw = null
-      }
-
-      // Cari stanzaId pesan yang di-reply oleh pesan terpilih (chain).
-      // Schema `messages` tidak menyimpan contextInfo, jadi chain hanya
-      // bisa ditelusuri bila `text` kebetulan JSON berisi message.
-      const nextCtx =
-        raw?.message?.extendedTextMessage?.contextInfo ||
-        raw?.message?.imageMessage?.contextInfo ||
-        raw?.message?.videoMessage?.contextInfo
-
-      if (nextCtx?.stanzaId) {
-        currentId = nextCtx.stanzaId
-      } else {
-        break
+        const ref = JSON.parse(data.media_ref)
+        const media = await funcs.downloadMedia({ ...ref, mediaKey: Buffer.from(ref.mediaKey, "base64") }, data.media_type)
+        const payload = { [data.media_type]: media }
+        if (data.text) payload.caption = data.text
+        return ryzu.sendMessage(from, payload, { quoted: msg })
+      } catch (e) {
+        console.error("[W] Gagal mengambil media:", e.message)
+        if (!data.text) return reply("❌ Media pesan itu tidak bisa diambil lagi.")
       }
     }
 
-    if (!targetMessage) return reply("❌ Pesan tidak ditemukan.")
-
-    if (
-      targetMessage.media_type &&
-      targetMessage.media_path &&
-      fs.existsSync(targetMessage.media_path)
-    ) {
-      const media = fs.readFileSync(targetMessage.media_path)
-
-      const payload = {}
-      payload[targetMessage.media_type] = media
-      if (targetMessage.text) payload.caption = targetMessage.text
-
-      return ryzu.sendMessage(from, payload, { quoted: msg })
-    }
-
-    return ryzu.sendMessage(
-      from,
-      { text: targetMessage.text || "[Pesan kosong]" },
-      { quoted: msg }
-    )
+    return ryzu.sendMessage(from, { text: data.text || "[Pesan kosong]" }, { quoted: msg })
   }
 }

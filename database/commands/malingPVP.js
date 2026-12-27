@@ -36,11 +36,12 @@ module.exports = {
     // 45% sukses
     if (roll < 0.45) {
       const maxCuri = Math.min(Math.floor(victim.money * 0.1), 50000)
-      const curian = Math.floor(Math.random() * maxCuri) + 1000
+      const curian = Math.min(victim.money, Math.floor(Math.random() * maxCuri) + 1000)
 
       addMoney(victim, -curian)
       addMoney(user, curian)
-      await funcs.saveRPG(sender)
+      // Simpan dua-duanya, kalau tidak uang korban kembali setelah restart
+      await Promise.all([funcs.saveRPG(sender), funcs.saveRPG(target)])
 
       await ryzu.sendMessage(from, {
         text:

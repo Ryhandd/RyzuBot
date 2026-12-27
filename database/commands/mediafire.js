@@ -1,6 +1,17 @@
 const axios = require("axios")
 
+// Hanya host mediafire.com asli. Mencocokkan teks "mediafire.com/file/" saja bisa
+// dikelabui link lain yang memuat teks itu.
+function mediafireUrl(raw, base) {
+  let u
+  try { u = new URL(raw, base) } catch (_) { return null }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null
+  const okHost = u.hostname === "mediafire.com" || u.hostname.endsWith(".mediafire.com")
+  return okHost && !u.username && !u.password && !u.port ? u : null
+}
+
 module.exports = {
+  mediafireUrl,
   name: "mediafire",
   alias: ["mfdl"],
   execute: async (ctx) => {
@@ -8,19 +19,24 @@ module.exports = {
     if (!q) return reply("Masukkan link Mediafire!\nContoh: *.mediafire https://www.mediafire.com/file/xxxxx/yyyyy.zip/file*")
 
     // Validasi link
-    if (!q.match(/mediafire\.com\/(file|download)\//gi)) {
+    const link = q.trim().split(/\s+/)[0]
+    const page = mediafireUrl(/^https?:\/\//i.test(link) ? link : `https://${link}`)
+    if (!page || !/^\/(file|file_premium|download)\//i.test(page.pathname)) {
       return reply("❌ URL tidak valid. Pastikan link tersebut adalah link Mediafire sharing.")
     }
 
     await ryzu.sendMessage(from, { text: "⌛ Sedang mengambil informasi file Mediafire..." }, { quoted: msg })
 
     try {
-      const res = await axios.get(q, {
+      const res = await axios.get(page.href, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9'
         },
-        maxRedirects: 5
+        maxRedirects: 5,
+        beforeRedirect: (options) => {
+          if (!mediafireUrl(options.href)) throw new Error("Redirect ke luar mediafire.com")
+        }
       })
 
       const html = res.data
@@ -35,7 +51,8 @@ module.exports = {
         return reply("❌ Gagal mendapatkan direct link. File mungkin telah dihapus atau tidak dapat diakses.")
       }
 
-      const dlUrl = downloadLinkMatch[1]
+      const dlUrl = mediafireUrl(downloadLinkMatch[1].replace(/&amp;/g, "&"), page.href)?.href
+      if (!dlUrl) return reply("❌ Link download tidak valid.")
 
       // 2. Ekstrak nama file
       const nameMatch = html.match(/<div class="filename">([^<]+)<\/div>/i) || 

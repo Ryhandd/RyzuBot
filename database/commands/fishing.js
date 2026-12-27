@@ -74,7 +74,7 @@ module.exports = {
             paus = 1;
 
         // ===== BUFF =====
-        const rodBonus = safeNum(buff.rodFishingBonus(user.rod, user.durability.rod), 1);
+        const rodBonus = safeNum(buff.rodFishingBonus(user.rod, user.durability.rod), 1) + (user.fishing_charm ? 0.10 : 0);
 
         ikanBiasa = Math.floor(ikanBiasa * rodBonus);
         lele = Math.floor(lele * rodBonus);

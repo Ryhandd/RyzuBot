@@ -11,6 +11,5 @@ tmp/
 *.db-wal
 database/*.db*
 database/userRPG.json
-package-lock.json
 *.exe
 RyzuBot.md

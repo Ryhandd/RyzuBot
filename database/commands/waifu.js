@@ -43,7 +43,7 @@ module.exports = {
         }
       } catch (err) {
         console.error(err)
-        reply(`❌ Gagal mengambil detail gambar.`)
+        reply("❌ Server waifu.im sedang mati, detail gambar tidak bisa diambil.")
       }
       return
     }
@@ -88,7 +88,7 @@ ${matched.map(t => `${t.name} (${t.slug})`).join('\n') || '-'}
         }
       } catch (err) {
         console.error(err)
-        reply("❌ Terjadi kesalahan saat memuat tag.")
+        reply("❌ Server waifu.im sedang mati, daftar tag tidak bisa dimuat. *.waifu* biasa tetap jalan.")
       }
       return
     }
@@ -119,18 +119,21 @@ ${matched.map(t => `${t.name} (${t.slug})`).join('\n') || '-'}
 
       await reply(`⏳ Mengambil ${options.count} waifu...`)
 
-      // waifu.im kadang mati / domain tidak bisa di-resolve → cadangan waifu.pics
+      // waifu.im kadang mati / domain tidak bisa di-resolve → cadangan nekos.best
       let items = []
       try {
         const res = await axios.get(apiUrl, { timeout: 20000 })
         items = res.data?.items || []
       } catch (e) {
-        console.warn('[WAIFU] waifu.im gagal, pakai waifu.pics:', e.message)
-        items = await waifuPicsFallback(options)
+        console.warn('[WAIFU] waifu.im gagal, pakai nekos.best:', e.message)
+        items = await nekosBestFallback(options)
       }
 
       if (items.length > 0) {
         const imagesToSend = items
+
+        // Cadangan bisa mengirim lebih sedikit dari yang diminta: limit ikut jumlah gambar
+        const usedLimit = Math.min(requiredLimit, items.length)
 
         for (const img of imagesToSend) {
           await ryzu.sendMessage(from, {
@@ -145,7 +148,7 @@ ${matched.map(t => `${t.name} (${t.slug})`).join('\n') || '-'}
 
         // Deduct limits
         if (!sultan) {
-          const extraDeduction = requiredLimit - 1
+          const extraDeduction = usedLimit - 1
           if (extraDeduction > 0) {
             user.limit -= extraDeduction
           }
@@ -243,24 +246,15 @@ const parseSmart = (args) => {
   return options
 }
 
-// Cadangan: api.waifu.pics (gratis, tanpa key). Tidak mendukung filter tag/orientasi.
-const waifuPicsFallback = async (options) => {
-  const type = options.isNsfw === 'True' ? 'nsfw' : 'sfw'
-  const category = options.tags.includes('maid') && type === 'sfw' ? 'waifu' : 'waifu'
-  const out = []
-  for (let i = 0; i < options.count; i++) {
-    try {
-      const r = await axios.get(`https://api.waifu.pics/${type}/${category}`, { timeout: 15000 })
-      if (r.data?.url) out.push({ url: r.data.url, fallback: true, isNsfw: type === 'nsfw' })
-    } catch (_) {
-      break
-    }
-  }
-  return out
+// Cadangan: nekos.best (gratis, tanpa key). Hanya gambar SFW, tanpa filter tag/orientasi.
+const nekosBestFallback = async (options) => {
+  if (options.isNsfw === 'True') return []
+  const r = await axios.get(`https://nekos.best/api/v2/waifu?amount=${Math.min(20, options.count)}`, { timeout: 15000 })
+  return (r.data?.results || []).map((x) => ({ url: x.url, source: x.source_url, artist: x.artist_name, fallback: true }))
 }
 
 const makeCaption = (img) => {
-  if (img.fallback) return `✨ *RANDOM WAIFU* ✨\n🔞 *NSFW:* ${img.isNsfw ? 'Yes 🔞' : 'No ❇️'}\n_(sumber cadangan: waifu.pics)_`
+  if (img.fallback) return `✨ *RANDOM WAIFU* ✨\n🎨 Artist: ${img.artist || '-'}\n🔗 ${img.source || '-'}\n_(sumber cadangan: nekos.best)_`
   const tagsList = img.tags?.map(t => t.name).join(', ') || '-'
   return `✨ *WAIFU.IM RANDOM IMAGE* ✨
 ━━━━━━━━━━━━━━━━━━━━

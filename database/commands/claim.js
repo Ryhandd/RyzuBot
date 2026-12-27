@@ -1,4 +1,5 @@
-const { safeNum, addMoney, addExp } = require('../../lib/rpgUtils');
+const { safeNum, addMoney, addExp, tierOf } = require('../../lib/rpgUtils');
+const dura = require('../../lib/durability');
 
 module.exports = {
     name: "claim",
@@ -68,6 +69,16 @@ module.exports = {
 
         let itemTxt = "";
         for (const item in reward.items) {
+            // Armor disimpan sebagai tier, bukan jumlah: yang belum punya dapat stone,
+            // yang sudah punya tetap di tier-nya dan diperbaiki penuh.
+            if (item === "armor") {
+                const owned = tierOf(user.armor);
+                user.armor = owned || "stone";
+                user.durability = user.durability || {};
+                user.durability.armor = dura.max(user.armor);
+                itemTxt += owned ? `\n- armor ${owned}: durability penuh` : `\n- armor: stone`;
+                continue;
+            }
             user[item] = safeNum(user[item]);
             user[item] += reward.items[item];
             itemTxt += `\n- ${item}: ${reward.items[item]}`;

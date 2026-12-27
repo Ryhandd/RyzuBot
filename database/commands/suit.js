@@ -1,3 +1,5 @@
+const { startChoosing, closeRoom } = require("../../lib/suit");
+
 module.exports = {
     name: "suit",
     alias: ["suit"],
@@ -8,12 +10,12 @@ module.exports = {
         if (args[0] === "acc") {
             if (!global.suit[from]) return reply("Gak ada tantangan suit.");
             const room = global.suit[from];
-            if (room.p2 && room.p2 !== sender) return reply("Bukan buat lu.");
+            if (room.p2 !== sender) return reply("Bukan buat lu.");
+            if (room.status === 'playing') return reply("Suit sudah dimulai. Kirim pilihanmu lewat chat pribadi bot.");
+
+            startChoosing(ryzu, room);
             
-            room.status = 'playing';
-            room.p2 = sender;
-            
-            const txt = `🎮 *SUIT DIMULAI*\n\nSilakan cek Private Chat (PC) Bot untuk memilih:\n✊ Batu\n✌️ Gunting\n✋ Kertas`;
+            const txt = `🎮 *SUIT DIMULAI*\n\nSilakan cek Private Chat (PC) Bot untuk memilih:\n✊ Batu\n✌️ Gunting\n✋ Kertas\n\n⏳ Waktu memilih 2 menit.`;
             
             // Kirim pesan ke PC kedua pemain
             await ryzu.sendMessage(room.p1, { text: "Silakan ketik pilihanmu (Batu/Gunting/Kertas) disini." });
@@ -40,7 +42,7 @@ module.exports = {
             waktu: setTimeout(() => {
                 if (global.suit[from] && global.suit[from].status === 'wait') {
                     reply("⏰ Suit kadaluarsa.");
-                    delete global.suit[from];
+                    closeRoom(from);
                 }
             }, 60000) // 1 menit waktu terima
         };

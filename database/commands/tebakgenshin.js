@@ -1,5 +1,6 @@
 const path = require('path');
 const db = require(path.join(process.cwd(), 'database', 'games.js'));
+const { pickWithImage } = require('../../lib/gameImage');
 
 module.exports = {
     name: "tebakgenshin",
@@ -18,7 +19,9 @@ module.exports = {
             return reply("❌ Database Tebak Genshin tidak ditemukan.");
         }
 
-        const soal = pick[Math.floor(Math.random() * pick.length)];
+        const found = await pickWithImage(pick, 'img');
+        if (!found) return reply("❌ Gambar soal tidak bisa diambil, server gambarnya sedang bermasalah. Coba lagi nanti.");
+        const { soal, image } = found;
         const deskripsi = `🔰 ${soal.deskripsi}`;
 
         let caption = `🎮 *TEBAK GENSHIN IMPACT*\n\n`;
@@ -27,7 +30,7 @@ module.exports = {
         caption += `🏳️ Balas/Reply pesan ini & ketik *nyerah* untuk menyerah`;
 
         let kirimSoal = await ryzu.sendMessage(from, {
-            image: { url: soal.img },
+            image,
             caption
         }, { quoted: msg });
 

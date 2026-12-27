@@ -1,47 +1,55 @@
 const axios = require('axios');
-const ffmpeg = require('fluent-ffmpeg');
-const ffmpegStatic = require('ffmpeg-static');
 const fs = require('fs');
 const path = require('path');
+const { runFfmpeg, withTmpDir } = require('../../lib/ffmpeg');
 
-ffmpeg.setFfmpegPath(ffmpegStatic);
+const MAX_CHARS = 1000;
 
-// Helper function to convert MP3 Buffer to OGG Opus Buffer
-function convertMp3ToOggOpus(mp3Buffer) {
-    return new Promise((resolve, reject) => {
-        const tmpDir = path.join(__dirname, '../../tmp');
-        if (!fs.existsSync(tmpDir)) {
-            fs.mkdirSync(tmpDir, { recursive: true });
-        }
-
-        const tempId = Math.random().toString(36).substring(2, 15);
-        const inputPath = path.join(tmpDir, `input_${tempId}.mp3`);
-        const outputPath = path.join(tmpDir, `output_${tempId}.ogg`);
-
-        fs.writeFileSync(inputPath, mp3Buffer);
-
-        ffmpeg(inputPath)
-            .toFormat('ogg')
-            .audioCodec('libopus')
-            .on('end', () => {
-                try {
-                    const oggBuffer = fs.readFileSync(outputPath);
-                    // Clean up temp files
-                    fs.unlinkSync(inputPath);
-                    fs.unlinkSync(outputPath);
-                    resolve(oggBuffer);
-                } catch (err) {
-                    reject(err);
-                }
-            })
-            .on('error', (err) => {
-                // Clean up temp files in case of error
-                try { fs.unlinkSync(inputPath); } catch (_) {}
-                try { fs.unlinkSync(outputPath); } catch (_) {}
-                reject(err);
-            })
-            .save(outputPath);
+/** Gabungkan satu atau beberapa MP3 menjadi satu voice note OGG Opus. */
+function convertMp3ToOggOpus(parts) {
+    return withTmpDir(async (dir) => {
+        const input = path.join(dir, 'in.mp3');
+        const output = path.join(dir, 'out.ogg');
+        fs.writeFileSync(input, Buffer.concat(parts));
+        await runFfmpeg(['-y', '-i', input, '-vn', '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', output]);
+        return fs.readFileSync(output);
     });
+}
+
+/** Google TTS menolak teks di atas 200 karakter, jadi dipotong per kata. */
+function splitText(text, max = 180) {
+    const out = [];
+    let cur = '';
+    for (const word of text.split(/\s+/).flatMap((w) => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
+        if (cur && cur.length + word.length + 1 > max) { out.push(cur); cur = ''; }
+        cur = cur ? `${cur} ${word}` : word;
+    }
+    if (cur) out.push(cur);
+    return out;
+}
+
+async function googleTts(text) {
+    const parts = [];
+    for (const chunk of splitText(text)) {
+        const res = await axios.get('https://translate.google.com/translate_tts', {
+            params: { ie: 'UTF-8', q: chunk, tl: 'id', client: 'tw-ob' }, responseType: 'arraybuffer', timeout: 20000
+        });
+        parts.push(Buffer.from(res.data));
+    }
+    return convertMp3ToOggOpus(parts);
+}
+
+async function elevenLabs(text, apiKey) {
+    const voiceId = process.env.VOICE_ID || 'ErXwobaYiN019PkySvjV';
+    const res = await axios.post(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+        text,
+        model_id: 'eleven_multilingual_v2',
+        voice_settings: { stability: 0.8, similarity_boost: 0.75 }
+    }, {
+        headers: { Accept: 'audio/mpeg', 'xi-api-key': apiKey, 'Content-Type': 'application/json' },
+        responseType: 'arraybuffer'
+    });
+    return convertMp3ToOggOpus([Buffer.from(res.data)]);
 }
 
 module.exports = {
@@ -49,83 +57,31 @@ module.exports = {
     alias: ['tts', 'vn'],
     category: 'tools',
     desc: 'Mengubah teks menjadi VN menggunakan ElevenLabs (Suara Cowok Smooth)',
+    splitText,
     async execute(ctx) {
         const { ryzu, from, msg, q, reply } = ctx;
         
         if (!q) return reply('Ketik teksnya juga dong, contoh: .say Halo apa kabar?');
 
-        const apiKey = process.env.ELEVENLABS_API_KEY;
-        const voiceId = process.env.VOICE_ID || 'ErXwobaYiN019PkySvjV';
+        if (q.length > MAX_CHARS) return reply(`❌ Teks terlalu panjang (maks ${MAX_CHARS} karakter).`);
 
         await reply('Sedang memproses suara... 🎙️');
 
-        try {
-            if (!apiKey) {
-                // Fallback to Google Translate TTS
-                const textEncoded = encodeURIComponent(q);
-                const fallbackUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${textEncoded}&tl=id&client=tw-ob`;
-                
-                const fallbackRes = await axios.get(fallbackUrl, { responseType: 'arraybuffer' });
-                const oggBuffer = await convertMp3ToOggOpus(fallbackRes.data);
-
-                await ryzu.sendMessage(from, {
-                    audio: oggBuffer,
-                    mimetype: 'audio/ogg; codecs=opus',
-                    ptt: true
-                }, { quoted: msg });
-                return;
-            }
-
-            // ElevenLabs TTS Request
-            const response = await axios({
-                method: 'POST',
-                url: `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
-                data: {
-                    text: q,
-                    model_id: 'eleven_multilingual_v2',
-                    voice_settings: {
-                        stability: 0.8,
-                        similarity_boost: 0.75
-                    }
-                },
-                headers: {
-                    'Accept': 'audio/mpeg',
-                    'xi-api-key': apiKey,
-                    'Content-Type': 'application/json'
-                },
-                responseType: 'arraybuffer'
-            });
-
-            // Convert ElevenLabs MP3 output to OGG Opus
-            const oggBuffer = await convertMp3ToOggOpus(response.data);
-
-            // Send voice note
-            await ryzu.sendMessage(from, { 
-                audio: oggBuffer, 
-                mimetype: 'audio/ogg; codecs=opus', 
-                ptt: true 
-            }, { quoted: msg });
-
-        } catch (e) {
-            console.error('[ELEVENLABS SAY ERROR]', e.response?.data ? Buffer.from(e.response.data).toString() : e.message);
-            
-            // Fallback ke Google Translate TTS jika API ElevenLabs bermasalah
+        const apiKey = process.env.ELEVENLABS_API_KEY;
+        let audio = null;
+        if (apiKey) {
             try {
-                const textEncoded = encodeURIComponent(q);
-                const fallbackUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${textEncoded}&tl=id&client=tw-ob`;
-                
-                const fallbackRes = await axios.get(fallbackUrl, { responseType: 'arraybuffer' });
-                const oggBuffer = await convertMp3ToOggOpus(fallbackRes.data);
-
-                await ryzu.sendMessage(from, {
-                    audio: oggBuffer,
-                    mimetype: 'audio/ogg; codecs=opus',
-                    ptt: true
-                }, { quoted: msg });
-            } catch (err) {
-                console.error('[FALLBACK SAY ERROR]', err.message);
-                reply('❌ Gagal memproses suara.');
+                audio = await elevenLabs(q, apiKey);
+            } catch (e) {
+                console.error('[SAY] ElevenLabs gagal, pakai Google TTS:', e.response?.status || e.message);
             }
         }
+        try {
+            audio = audio || await googleTts(q);
+        } catch (e) {
+            console.error('[SAY] Google TTS gagal:', e.message);
+            return reply('❌ Gagal memproses suara.');
+        }
+        await ryzu.sendMessage(from, { audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg });
     }
-};
+};

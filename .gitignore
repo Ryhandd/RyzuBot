@@ -5,7 +5,6 @@ RyzuSesi
 tmp
 node_modules
 env.example
-package-lock.json
 *.id
 *.id)
 v.admin

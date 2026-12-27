@@ -6,7 +6,7 @@
 Downloader, sticker, AI, game, RPG, dan alat admin grup dalam satu bot.
 
 [![Version](https://img.shields.io/badge/version-2.5.0-blue?style=flat-square)](package.json)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20.19-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Baileys](https://img.shields.io/badge/Baileys-6.x-25D366?style=flat-square&logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
 [![MongoDB](https://img.shields.io/badge/MongoDB-session%20backup-47A248?style=flat-square&logo=mongodb&logoColor=white)](https://www.mongodb.com/atlas)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](LICENSE)
@@ -29,11 +29,11 @@ dipakai dua instance sekaligus.
 
 | Kategori | Isi |
 |---|---|
-| 🎵 **Downloader** | YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd, dengan beberapa provider cadangan dan yt-dlp sebagai fallback |
+| 🎵 **Downloader** | YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd, video ke MP3 (`.tomp3`), dengan beberapa provider cadangan dan yt-dlp sebagai fallback |
 | 🧷 **Sticker** | Gambar/video ke sticker, meme, quote card, brat, dan sticker bersuara (`.sa`, audio maks 25 detik, lebih panjang dipotong otomatis) |
 | 🤖 **AI** | Tanya jawab, chatbot Shimi/Simi, buat gambar, perjelas foto, text-to-speech |
 | 🧰 **Tools** | Terjemahan, kalkulator, cuaca, kurs, kamus, dan utilitas lain |
-| 🎲 **Game** | Tebak-tebakan, tic-tac-toe, suit, Family 100, catur melawan AI, Werewolf multiplayer |
+| 🎲 **Game** | Tebak-tebakan, tic-tac-toe, suit, Family 100, catur melawan AI atau teman, Werewolf multiplayer |
 | ⚔️ **RPG & Ekonomi** | Adventure, mining, fishing, crafting, toko, investasi, gacha, leaderboard |
 | 👥 **Admin Grup** | Kick, add, promote/demote, tagall, hidetag, hapus pesan |
 | 👑 **Owner** | Perintah khusus pemilik bot |
@@ -74,10 +74,10 @@ Cara lain: balas pesan menu dengan angka, atau ketik langsung `.menu games`, `.m
 
 ### Persyaratan
 
-- **Node.js 18+** (disarankan 22)
+- **Node.js 20.19+** (disarankan 22)
 - **MongoDB**, misalnya [MongoDB Atlas](https://www.mongodb.com/atlas) versi gratis
 - **Nomor WhatsApp** khusus untuk bot
-- FFmpeg sudah ikut terpasang lewat `ffmpeg-static`, dan yt-dlp diunduh otomatis ke `./bin` saat pertama dipakai
+- FFmpeg sudah ikut terpasang lewat `ffmpeg-static` (khusus cadangan `.smeme` butuh `ffmpeg` sistem), dan yt-dlp diunduh otomatis ke `./bin` saat pertama dipakai
 
 ### Instalasi
 
@@ -94,7 +94,7 @@ npm start
 | `LOGIN_METHOD` | Langkah |
 |---|---|
 | `pairing` | Terminal menampilkan **KODE PAIRING ANDA**. Di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat → Tautkan dengan nomor telepon saja**, lalu masukkan kodenya. |
-| `qr` | Terminal menampilkan QR. Di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat**, lalu scan QR-nya. |
+| `qr` | Log menampilkan `LINK QR LOGIN`. Buka link itu di laptop, lalu di HP buka **WhatsApp → Perangkat tertaut → Tautkan perangkat** dan scan QR-nya. QR berganti sendiri di halaman itu, dan juga tampil di terminal. |
 | *(kosong)* | Kalau terminal interaktif, bot menanyakan mau pakai QR atau pairing. |
 
 Setelah tersambung, kirim `.menu` ke nomor bot.
@@ -111,8 +111,10 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 | Variabel | Keterangan |
 |---|---|
 | `BOT_NUMBER` | Nomor bot, angka saja dengan kode negara (`6281234567890`) |
-| `OWNER_NUMBERS` | Nomor owner, pisahkan dengan koma (`628111,628222`) |
+| `OWNER_NUMBERS` | Nomor owner lengkap dengan kode negara, pisahkan dengan koma (`6281234567890,6289876543210`) |
 | `LOGIN_METHOD` | `pairing` atau `qr` |
+| `PUBLIC_URL` | Alamat publik bot untuk link QR, mis. `https://3000-xxxx.instabox.tech`. Kosong = `http://localhost:3000` |
+| `QR_TOKEN` | Opsional, token tetap link QR (min. 16 karakter). Kosong = acak tiap start |
 | `MONGO_URI` | Connection string MongoDB (`mongodb+srv://...`) |
 | `AI_API_KEY` | API key AI (dipakai `.ai`, `.shimi`, `.simi`) |
 
@@ -123,9 +125,10 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 |---|---|
 | `AI_BASE_URL`, `AI_MODEL` | Endpoint dan model AI (default ada di `.env.example`) |
 | `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Fallback AI |
-| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`) |
-| `BETA_KEY` | `.scribd` |
-| `VELIXS_KEY` | `.translate`, `.id` |
+| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`). `BETABOTZ_KEY` juga dipakai `.remini` |
+| `AI_DAILY_PER_USER`, `AI_DAILY_TOTAL` | Batas pemakaian AI per hari (default 30 per orang, 500 total) |
+| `HISTORY_HOURS` | Lama riwayat pesan untuk `.w` disimpan, default 24 jam |
+| `VELIXS_KEY` | `.id` |
 | `HF_TOKEN` | `.aiimg` |
 | `ELEVENLABS_API_KEY`, `VOICE_ID` | `.say` (text-to-speech) |
 | `STICKER_PACK`, `STICKER_AUTHOR` | Watermark sticker (default: nomor bot) |
@@ -186,7 +189,8 @@ cd /opt/ryzubot/RyzuBot && git pull && npm install --omit=dev && sudo systemctl 
 
 | Perintah | Isi |
 |---|---|
-| `npm test` | Smoke test **semua command dan alias** (offline), test menu, dan test downloader dengan API palsu |
+| `npm test` | Smoke test **semua command dan alias** (offline), test perilaku fitur, test menu, dan test downloader dengan API palsu |
+| `npm run test:sec` | Regresi keamanan dan data RPG (offline) |
 | `npm run test:live` | Cek **live** semua API pihak ketiga dari server/PC bot, untuk melihat provider mana yang hidup atau mati |
 | `npm run test:ytdlp` | Cek yt-dlp terpasang dan bisa download serta konversi ke MP3 |
 | `npm run test:sa` | Test lengkap sticker bersuara (`.sa`) |

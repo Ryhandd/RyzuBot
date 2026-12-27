@@ -1,5 +1,5 @@
 const axios = require("axios")
-const { ytdlpDownload } = require("../../lib/downloader")
+const { ytdlpDownload, fetchBuffer } = require("../../lib/downloader")
 
 // Ambil link Instagram dari teks; hanya host resmi (cegah bot disuruh membuka URL lain)
 const HOSTS = ["instagram.com"]
@@ -105,23 +105,14 @@ module.exports = {
     if (!dlUrl) return reply("❌ Gagal mendownload media Instagram. Server sedang sibuk atau postingan bersifat privat.")
 
     try {
-      // Periksa apakah link tersebut video atau gambar
-      // Biasanya kita bisa mengirimkannya sebagai video jika url mengandung mp4 atau kita coba kirim sebagai video/image
-      const isVideo = dlUrl.includes(".mp4") || dlUrl.includes("video") || q.includes("/reel/")
-      
-      if (isVideo) {
-        await ryzu.sendMessage(from, {
-          video: { url: dlUrl },
-          caption: `✅ *Instagram Downloader*`
-        }, { quoted: msg })
-      } else {
-        await ryzu.sendMessage(from, {
-          image: { url: dlUrl },
-          caption: `✅ *Instagram Downloader*`
-        }, { quoted: msg })
-      }
+      // Link hasil API sering tidak punya ekstensi, jadi jenisnya dibaca dari isi file
+      const media = await fetchBuffer(dlUrl)
+      const content = media.slice(4, 8).toString("latin1") === "ftyp"
+        ? { video: media, mimetype: "video/mp4" }
+        : { image: media }
+      await ryzu.sendMessage(from, { ...content, caption: `✅ *Instagram Downloader*` }, { quoted: msg })
     } catch (err) {
-      console.error(err)
+      console.error("IG kirim gagal:", err.message)
       reply("❌ Gagal mengirim media.")
     }
   }
