@@ -80,14 +80,16 @@ async function main() {
     [".nekosia", "nekosia.cat", () => get("https://api.nekosia.cat/api/v1/images/catgirl"), (d) => d.success !== false],
     [".nekosia", "nekos.best (cadangan)", () => get("https://nekos.best/api/v2/neko?amount=1"), (d) => d.results?.[0]?.url],
     [".meme", "meme-api.com", () => get("https://meme-api.com/gimme/indonesia"), (d) => d.url],
+    [".darkjokes", "meme-api.com", () => get("https://meme-api.com/gimme/darkmemers/5"), (d) => d.memes?.length],
+    [".aiimg", "pollinations (cadangan)", () => get("https://image.pollinations.ai/prompt/a%20red%20cat?width=256&height=256", { responseType: "arraybuffer" }), (d) => d.byteLength > 1000],
     [".tebakgender", "genderize.io", () => get("https://api.genderize.io/?name=andi"), (d) => "gender" in d],
     [".qr", "qrserver.com", () => get("https://api.qrserver.com/v1/create-qr-code/?data=test", { responseType: "arraybuffer" }), (d) => d.byteLength > 100],
     [".shorturl", "tinyurl.com", () => get("https://tinyurl.com/api-create.php?url=https://google.com"), (d) => /tinyurl/.test(d)],
     [".ss", "thum.io", () => get("https://image.thum.io/get/width/400/https://google.com", { responseType: "arraybuffer" }), (d) => d.byteLength > 1000],
     [".pinterest", "bing images", () => get("https://www.bing.com/images/search?q=kucing"), (d) => String(d).length > 1000],
     [".say", "google tts", () => get("https://translate.google.com/translate_tts?ie=UTF-8&q=halo&tl=id&client=tw-ob", { responseType: "arraybuffer" }), (d) => d.byteLength > 500],
-    ...["savefrom", "sssinstagram", "igram", "fastdl"].map((ep) => [".ig", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.instagram.com/p/CgK7Hh_O7j_/")), (d) => d.status]),
-    ...["savefrom", "facebook"].map((ep) => [".fb", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.facebook.com/watch/?v=1015321325432543")), (d) => d.status]),
+    ...["savefrom", "sssinstagram", "igram", "fastdl"].map((ep) => [".ig", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.instagram.com/p/CgK7Hh_O7j_/")), (d) => d.status && (d.data?.[0]?.data?.[0] || d.data?.[0]?.url)]),
+    ...["savefrom", "facebook"].map((ep) => [".fb", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.facebook.com/watch/?v=1015321325432543")), (d) => d.status && (Array.isArray(d.data) ? d.data[0]?.data?.[0] : d.data)]),
     [".translate", "google translate", () => get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=id&dt=t&q=hello"), (d) => d?.[0]?.[0]?.[0]],
     [".brat", "siputzx brat", () => get("https://api.siputzx.my.id/api/m/brat?text=halo", { responseType: "arraybuffer" }), (d) => d.byteLength > 500]
   ]

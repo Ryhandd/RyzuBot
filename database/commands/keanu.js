@@ -1,6 +1,22 @@
 const axios = require("axios");
+const fs = require("fs");
+const path = require("path");
+const { runFfmpeg, withTmpDir } = require("../../lib/ffmpeg");
+
+// placekeanu mengirim SVG berisi JPEG, sedangkan WhatsApp tidak bisa menampilkan SVG
+async function svgToJpeg(svg, width, height, grey) {
+  const m = String(svg).match(/href="data:image\/\w+;base64,([^"]+)"/);
+  if (!m) throw new Error("format placekeanu berubah");
+  return withTmpDir(async (dir) => {
+    fs.writeFileSync(path.join(dir, "in.jpg"), Buffer.from(m[1], "base64"));
+    const crop = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`;
+    await runFfmpeg(["-y", "-i", "in.jpg", "-vf", crop + (grey ? ",hue=s=0.1" : ""), "-frames:v", "1", "-q:v", "2", "out.jpg"], { cwd: dir });
+    return fs.readFileSync(path.join(dir, "out.jpg"));
+  });
+}
 
 module.exports = {
+  svgToJpeg,
   name: "keanu",
   alias: ["keanureeves", "kr"],
   execute: async ({ ryzu, from, args, msg, reply }) => {
@@ -56,8 +72,8 @@ module.exports = {
       }
 
       // Fetch the image
-      const response = await axios.get(keanuUrl, { responseType: "arraybuffer" });
-      const buffer = Buffer.from(response.data, "binary");
+      const response = await axios.get(keanuUrl, { responseType: "text", timeout: 20000 });
+      const buffer = await svgToJpeg(response.data, width, height, isGrey);
 
       await ryzu.sendMessage(from, {
         image: buffer,

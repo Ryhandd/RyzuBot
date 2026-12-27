@@ -82,6 +82,64 @@ async function overlayText(imgBuffer, top, bottom) {
   })
 }
 
+// ================= QC CADANGAN (tanpa server) =================
+function wrapText(text, max) {
+  const lines = []
+  for (const para of text.split("\n")) {
+    let line = ""
+    for (let word of para.split(/\s+/)) {
+      while (word.length > max) {
+        if (line) { lines.push(line); line = "" }
+        lines.push(word.slice(0, max))
+        word = word.slice(max)
+      }
+      if (line && line.length + 1 + word.length > max) { lines.push(line); line = word }
+      else line = line ? `${line} ${word}` : word
+    }
+    lines.push(line)
+  }
+  return lines
+}
+
+/** Kartu putih berisi foto profil bulat, nama, dan teks. */
+async function quoteCard(name, text, photoUrl) {
+  // Font biasa tidak punya emoji dan akan menampilkannya sebagai kotak
+  const clean = (t) => String(t || "").replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "").trim()
+  const photo = photoUrl
+    ? await axios.get(photoUrl, { responseType: "arraybuffer", timeout: 10000 }).then((r) => Buffer.from(r.data)).catch(() => null)
+    : null
+
+  return withTmpDir(async (dir) => {
+    const left = photo ? 116 : 24
+    const lines = wrapText(clean(text), photo ? 19 : 24).slice(0, 10)
+    const height = Math.max(photo ? 112 : 0, 72 + lines.length * 38 + 16)
+    const font = FONT_FILES.slice(1).find((f) => fs.existsSync(f))
+    if (font) fs.copyFileSync(font, path.join(dir, "font.ttf"))
+    fs.writeFileSync(path.join(dir, "name.txt"), clean(name).slice(0, 22) || "User")
+
+    const draw = (file, size, color, y) =>
+      `drawtext=${font ? "fontfile=font.ttf:" : ""}textfile=${file}:expansion=none:fontsize=${size}:fontcolor=${color}:x=${left}:y=${y}`
+    const texts = [draw("name.txt", 26, "0x1f7aec", 20)]
+    lines.forEach((line, i) => {
+      if (!line) return
+      fs.writeFileSync(path.join(dir, `l${i}.txt`), line)
+      texts.push(draw(`l${i}.txt`, 30, "0x111111", 62 + i * 38))
+    })
+
+    const args = ["-y", "-f", "lavfi", "-i", `color=c=white:s=512x${height}`]
+    let filter = `[0]${texts.join(",")}[out]`
+    if (photo) {
+      fs.writeFileSync(path.join(dir, "pp"), photo)
+      args.push("-i", "pp")
+      filter = "[1]scale=80:80:force_original_aspect_ratio=increase,crop=80:80,format=rgba," +
+        "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-39.5,Y-39.5),40),255,0)'[pp];" +
+        `[0]${texts.join(",")}[card];[card][pp]overlay=18:16[out]`
+    }
+    await runFfmpeg([...args, "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", "out.png"], { cwd: dir, bin: "ffmpeg" })
+    return fs.readFileSync(path.join(dir, "out.png"))
+  })
+}
+
 // ================= STIKER ANIMASI -> MP4 =================
 // ffmpeg tidak bisa membaca webp animasi, jadi frame didekode node-webpmux lalu
 // disusun di atas kanvas (frame webp sering hanya berisi bagian yang berubah).
@@ -247,6 +305,7 @@ function getImage(msg) {
 
 // ================= COMMAND =================
 module.exports = {
+  quoteCard,
   name: "sticker",
   alias: ["s", "stiker", "smeme", "qc", "wm", "brat", "vbrat", "toimg", "tovideo", "tovid"],
   async execute({ ryzu, from, msg, command, q, reply, prefix, pushname, sender }) {
@@ -350,15 +409,11 @@ module.exports = {
     // ================= QC =================
     if (command === "qc") {
       if (!q) return reply("Teksnya mana?")
-      let pp
-      try {
-        pp = await ryzu.profilePictureUrl(sender, "image")
-      } catch {
-        pp = "https://i.ibb.co/3c29h46/default-profile.png"
-      }
+      const pp = await ryzu.profilePictureUrl(sender, "image").catch(() => null)
 
+      let buffer
       try {
-        const json = {
+        const res = await axios.post("https://bot.lyo.su/quote/generate", {
           type: "quote",
           format: "png",
           backgroundColor: "#ffffff",
@@ -367,15 +422,20 @@ module.exports = {
           scale: 2,
           messages: [{
             avatar: true,
-            from: { name: pushname, photo: { url: pp } },
+            from: { name: pushname, ...(pp && { photo: { url: pp } }) },
             text: q
           }]
-        }
-        const res = await axios.post("https://bot.lyo.su/quote/generate", json)
-        const buffer = Buffer.from(res.data.result.image, "base64")
-        const sticker = await makeSticker(buffer, false)
+        }, { timeout: 8000 })
+        buffer = Buffer.from(res.data.result.image, "base64")
+      } catch (e) {
+        console.warn("[QC] server quote gagal, dibuat lokal:", e.message)
+      }
+
+      try {
+        const sticker = await makeSticker(buffer || await quoteCard(pushname, q, pp), false)
         return ryzu.sendMessage(from, { sticker }, { quoted: msg })
       } catch (e) {
+        console.error("[QC]", e.message)
         return reply("❌ QC error.")
       }
     }

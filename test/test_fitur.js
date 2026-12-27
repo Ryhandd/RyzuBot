@@ -239,6 +239,17 @@ async function main() {
     const info = await probe("hd.jpg")
     assert.deepStrictEqual([info.width, info.height], [202, 150])
   })
+  await t(".qc saat server quote mati: stiker dibuat lokal", async () => {
+    await send(".qc halo 100% 'aman'")
+    assert.ok(last("sticker")?.sticker.length > 500, said())
+  })
+  await t(".keanu: SVG jadi JPEG sesuai ukuran", async () => {
+    const { svgToJpeg } = require(path.join(ROOT, "database/commands/keanu.js"))
+    const jpg = fs.readFileSync("a.jpg").toString("base64")
+    fs.writeFileSync("k.jpg", await svgToJpeg(`<svg><image xlink:href="data:image/jpeg;base64,${jpg}"/></svg>`, 201, 300, true))
+    const info = await probe("k.jpg")
+    assert.deepStrictEqual([info.width, info.height], [201, 300])
+  })
   await t(".toimg untuk stiker animasi", async () => {
     ffmpeg(["-f", "lavfi", "-i", "testsrc=d=1:s=128x128:r=5", "-loop", "0", "-y", "s.webp"])
     mediaBuffer = fs.readFileSync("s.webp")

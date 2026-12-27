@@ -84,7 +84,7 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 | Command | Alias | Akses | Fungsi | Butuh `.env` |
 |---|---|---|---|---|
 | `.ai <pertanyaan>` | `.tanya`, `.ask`, `.chatgpt`, `.gpt` | Semua | Tanya AI | `AI_API_KEY` |
-| `.aiimg <prompt>` | `.draw` | Semua | Buat gambar dengan AI | `HF_TOKEN` |
+| `.aiimg <prompt>` | `.draw` | Semua | Buat gambar dengan AI | `HF_TOKEN` (opsional) |
 | `.remini` | `.hd`, `.upscale` | Semua | Perjelas foto buram (reply foto). Tanpa key: resolusi naik 2x dan dipertajam, tanpa AI | `BETABOTZ_KEY` (opsional) |
 | `.say <teks>` | `.tts`, `.vn` | Semua | Teks jadi suara | `ELEVENLABS_API_KEY`, `VOICE_ID` (opsional) |
 | `.shimi on/off` | | Semua | Chatbot Shimi (gaya gaul) | `AI_API_KEY` |
