@@ -239,7 +239,7 @@ async function main() {
     const info = await probe("hd.jpg")
     assert.deepStrictEqual([info.width, info.height], [202, 150])
   })
-  await t(".qc saat server quote mati: stiker dibuat lokal", async () => {
+  await t(".qc mengirim stiker", async () => {
     await send(".qc halo 100% 'aman'")
     assert.ok(last("sticker")?.sticker.length > 500, said())
   })
@@ -258,7 +258,8 @@ async function main() {
   })
 
   process.chdir(ROOT)
-  fs.rmSync(tmp, { recursive: true, force: true })
+  // Di Windows file SQLite masih terbuka, jadi folder sementara boleh tertinggal
+  try { fs.rmSync(tmp, { recursive: true, force: true }) } catch (_) {}
   console.log(`\nHasil: ${passed} lolos, ${failed} gagal`)
   process.exit(failed ? 1 : 0)
 }

@@ -43,7 +43,7 @@ module.exports = {
         }
       } catch (err) {
         console.error(err)
-        reply(`❌ Gagal mengambil detail gambar.`)
+        reply("❌ Server waifu.im sedang mati, detail gambar tidak bisa diambil.")
       }
       return
     }
@@ -88,7 +88,7 @@ ${matched.map(t => `${t.name} (${t.slug})`).join('\n') || '-'}
         }
       } catch (err) {
         console.error(err)
-        reply("❌ Terjadi kesalahan saat memuat tag.")
+        reply("❌ Server waifu.im sedang mati, daftar tag tidak bisa dimuat. *.waifu* biasa tetap jalan.")
       }
       return
     }

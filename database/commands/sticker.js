@@ -82,7 +82,7 @@ async function overlayText(imgBuffer, top, bottom) {
   })
 }
 
-// ================= QC CADANGAN (tanpa server) =================
+// ================= KARTU QC =================
 function wrapText(text, max) {
   const lines = []
   for (const para of text.split("\n")) {
@@ -411,28 +411,8 @@ module.exports = {
       if (!q) return reply("Teksnya mana?")
       const pp = await ryzu.profilePictureUrl(sender, "image").catch(() => null)
 
-      let buffer
       try {
-        const res = await axios.post("https://bot.lyo.su/quote/generate", {
-          type: "quote",
-          format: "png",
-          backgroundColor: "#ffffff",
-          width: 512,
-          height: 512,
-          scale: 2,
-          messages: [{
-            avatar: true,
-            from: { name: pushname, ...(pp && { photo: { url: pp } }) },
-            text: q
-          }]
-        }, { timeout: 8000 })
-        buffer = Buffer.from(res.data.result.image, "base64")
-      } catch (e) {
-        console.warn("[QC] server quote gagal, dibuat lokal:", e.message)
-      }
-
-      try {
-        const sticker = await makeSticker(buffer || await quoteCard(pushname, q, pp), false)
+        const sticker = await makeSticker(await quoteCard(pushname, q, pp), false)
         return ryzu.sendMessage(from, { sticker }, { quoted: msg })
       } catch (e) {
         console.error("[QC]", e.message)
