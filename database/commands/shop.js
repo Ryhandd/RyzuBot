@@ -1,5 +1,4 @@
 const { safeNum, addMoney } = require('../../lib/rpgUtils');
-const durability = require('../../lib/durability');
 
 module.exports = {
     name: "shop",
@@ -89,22 +88,22 @@ module.exports = {
             };
 
             for (let r in gachaPrice) {
-                text += `⭐ ${r.padEnd(10)} : ${format(gachaPrice[r])} (max)\n`;
+                text += `⭐ ${r.padEnd(10)} : ${format(gachaPrice[r])} \n`;
             }
 
-            text += `\nℹ️ Harga tergantung durability\n`;
+            text += `\nℹ️ Contoh: .sell mining_charm 1\n`;
 
             return reply(text);
         }
 
         const item = args[0]?.toLowerCase();
-        const amount = Math.max(1, safeNum(args[1], 1));
+        const amount = Math.max(1, Math.floor(safeNum(args[1], 1)));
 
         // ================= BUY =================
         if (command === "buy") {
 
-            if (!buyItems[item])
-                return reply(`❌ Item *${item}* tidak tersedia.`);
+            if (!Object.hasOwn(buyItems, item || ""))
+                return reply(`❌ Item *${item || "-"}* tidak tersedia. Lihat .shop`);
 
             const totalPrice = buyItems[item] * amount;
 
@@ -138,7 +137,7 @@ module.exports = {
         if (command === "sell") {
 
             // ===== INVENTORY SELL =====
-            const invItems = user.inventory.filter(i => i.name === item);
+            const invItems = user.inventory.filter(i => i.id === item);
 
             if (invItems.length) {
 
@@ -156,15 +155,10 @@ module.exports = {
                 for (let i = user.inventory.length - 1; i >= 0; i--) {
                     const it = user.inventory[i];
 
-                    if (it.name !== item) continue;
+                    if (it.id !== item) continue;
                     if (sold >= amount) break;
 
-                    const base = priceTable[it.rarity] || 0;
-                    const maxDur = durability.max(it.tier);
-
-                    const price = Math.floor(base * (it.durability / maxDur));
-
-                    totalPrice += price;
+                    totalPrice += priceTable[it.rarity] || 0;
                     sold++;
 
                     user.inventory.splice(i, 1);
@@ -173,6 +167,8 @@ module.exports = {
                 if (sold === 0)
                     return reply(`❌ Kamu tidak punya ${item}`);
 
+                // Efek item ikut berkurang bersama itemnya
+                user[item] = Math.max(0, safeNum(user[item]) - sold);
                 addMoney(user, totalPrice);
 
                 await funcs.saveRPG(sender);
@@ -185,8 +181,8 @@ module.exports = {
             }
 
             // ===== NORMAL SELL =====
-            if (!sellItems[item])
-                return reply(`❌ Item *${item}* tidak bisa dijual.`);
+            if (!Object.hasOwn(sellItems, item || ""))
+                return reply(`❌ Item *${item || "-"}* tidak bisa dijual atau kamu tidak punya. Lihat .shop`);
 
             user[item] = safeNum(user[item]);
 

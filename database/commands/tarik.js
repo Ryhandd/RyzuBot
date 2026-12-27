@@ -17,6 +17,7 @@ module.exports = {
             user.investasi = user.investasi.filter(inv => now < inv.claimTime);
         } else if (!isNaN(parseInt(args[0]))) {
             jumlahTarik = parseInt(args[0]);
+            if (jumlahTarik < 1) return reply("❌ Jumlah tidak valid.");
             if (jumlahTarik > totalTersedia) return reply("❌ Saldo belum cukup.");
             let sisaRequest = jumlahTarik;
             for (let inv of user.investasi) {

@@ -1,5 +1,6 @@
 const path = require('path');
 const db = require(path.join(process.cwd(), 'database', 'games.js'));
+const { pickWithImage } = require('../../lib/gameImage');
 
 module.exports = {
     name: "tebakheromlbb",
@@ -18,7 +19,9 @@ module.exports = {
             return reply("❌ Database Hero MLBB tidak ditemukan."); 
         }
 
-        const soal = pick[Math.floor(Math.random() * pick.length)];
+        const found = await pickWithImage(pick, 'soal');
+        if (!found) return reply("❌ Gambar soal tidak bisa diambil, server gambarnya sedang bermasalah. Coba lagi nanti.");
+        const { soal, image } = found;
 
         // ===== DESKRIPSI =====
         const deskripsi = `🏷️ Role: ${soal.role}`;
@@ -29,7 +32,7 @@ module.exports = {
         caption += `🏳️ Balas/Reply pesan ini & ketik *nyerah* untuk menyerah`;
 
         let kirimSoal = await ryzu.sendMessage(from, {
-            image: { url: soal.soal },
+            image,
             caption
         }, { quoted: msg });
 

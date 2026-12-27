@@ -98,8 +98,12 @@ module.exports = {
         try {
             await ryzu.sendMessage(from, {
                 image: { url: pp },
-                caption: txt
+                caption: txt,
+                mentions: [target]
             }, { quoted: msg });
-        } catch (e) {}
+        } catch (e) {
+            // Foto gagal diambil: profilnya tetap dikirim sebagai teks
+            await ryzu.sendMessage(from, { text: txt, mentions: [target] }, { quoted: msg });
+        }
     }
 };

@@ -18,7 +18,7 @@ module.exports = {
 
         // kumpulin unik
         history.forEach(h => {
-            if (!tiers[h.rarity].includes(h.reward))
+            if (tiers[h.rarity] && !tiers[h.rarity].includes(h.reward))
                 tiers[h.rarity].push(h.reward);
         });
 

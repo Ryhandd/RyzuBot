@@ -17,6 +17,9 @@ const { connect, User } = require("./lib/mongo")
 const { createRpgStore } = require("./lib/rpgStore")
 const { parseOwnerNumbers } = require("./lib/owner")
 const { hitLimit } = require("./lib/rateLimit")
+const dura = require("./lib/durability")
+const { migrateGachaItems } = require("./lib/inventory")
+const { handleSuitChoice } = require("./lib/suit")
 const { guardSocket } = require("./lib/safeMedia")
 const { logger } = require("./lib/logger")
 const jidUtil = require("./lib/jid")
@@ -40,6 +43,8 @@ global.suit = global.suit || {}
 global.shimi = global.shimi || {}
 global.simi = global.simi || {}
 global.rpg = {}
+// Room game disimpan di sini, bukan di socket, supaya tidak hilang saat reconnect
+global.gameRooms = global.gameRooms || { game: {}, ttt: {}, werewolf: {} }
 
 const store = createRpgStore({
   User,
@@ -108,9 +113,6 @@ const funcs = {
     }
     const u = global.rpg[s]
     if (!u.durability) u.durability = { sword: 0, armor: 0, rod: 0 }
-    for (const k of ["sword", "armor", "rod"]) {
-      if (typeof u.durability[k] !== "number") u.durability[k] = 0
-    }
     const tierMap = ["stone", "iron", "gold", "diamond", "netherite"]
     for (const eq of ["sword", "armor", "rod"]) {
       if (typeof u[eq] === "number") u[eq] = tierMap[u[eq] - 1] || null
@@ -119,10 +121,12 @@ const funcs = {
     for (const eq of ["sword", "armor", "rod"]) {
       if (!validTier.includes(u[eq])) u[eq] = null
     }
-    const maxDura = { stone: 80, iron: 120, gold: 160, diamond: 220, netherite: 300 }
+    // Hanya isi durability yang belum pernah ada. Nilai 0 berarti rusak dan harus
+    // di-.repair, jangan diisi ulang di sini.
     for (const eq of ["sword", "armor", "rod"]) {
-      if (u[eq] && u.durability[eq] === 0) u.durability[eq] = maxDura[u[eq]]
+      if (typeof u.durability[eq] !== "number") u.durability[eq] = u[eq] ? dura.max(u[eq]) : 0
     }
+    migrateGachaItems(u)
     if (!Array.isArray(u.gacha_history)) u.gacha_history = []
     if (!Array.isArray(u.investasi)) u.investasi = []
     const defaults = { premiumTime: 0, lotre: 0, lastDaily: 0, lastWeekly: 0, lastMonthly: 0, lastYearly: 0, afk: 0, afkReason: "" }
@@ -244,7 +248,7 @@ if (!ownerNumbers.length) logBoot.warn("OWNER_NUMBERS kosong atau tidak valid: t
 // Command yang memakai kuota AI berbayar
 const AI_COMMANDS = new Set(["ai", "aiimg", "say", "remini"])
 // Command yang hak aksesnya wajib dicek ke WhatsApp saat itu juga, bukan dari cache
-const ADMIN_COMMANDS = new Set(["kick", "promote", "demote", "del", "hidetag", "tagall"])
+const ADMIN_COMMANDS = new Set(["adduser", "kick", "promote", "demote", "del", "hidetag", "tagall"])
 
 const isAdminRole = (p) => p.admin === "admin" || p.admin === "superadmin" || p.admin === true
 const isAdminOf = (participants, ...ids) => {
@@ -278,6 +282,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
   try {
     const msg = m.messages[0]
     if (!msg || !msg.message) return
+    // Chat dengan pesan sementara membungkus isi pesan. Dibuka sekali di sini supaya
+    // semua command (balasan game, sticker, .del, dst.) membaca bentuk yang sama.
+    if (msg.message.ephemeralMessage?.message) msg.message = msg.message.ephemeralMessage.message
 
     const msgId = msg.key.id
     const from = msg.key.remoteJid
@@ -290,7 +297,8 @@ module.exports = async function ryzuHandler(ryzu, m) {
     if (isGroup) {
       sender = msg.key.participant || msg.participant || msg.key.remoteJid
     } else {
-      sender = msg.key.remoteJid
+      // Pesan dari HP nomor bot sendiri: pengirimnya bot, bukan lawan chat
+      sender = (msg.key.fromMe && (ryzu.user?.id || ryzu.authState?.creds?.me?.id)) || msg.key.remoteJid
     }
 
     // Pelajari pasangan LID <-> nomor HP dari key pesan (senderPn/participantPn)
@@ -445,9 +453,22 @@ module.exports = async function ryzuHandler(ryzu, m) {
       }
     }
 
-    const reply = (teks, options = {}) => {
+    // "@628xxx" di teks hanya jadi tag kalau nomornya ada di `mentions`
+    const mentionsIn = (teks) => [...teks.matchAll(/@(\d{7,20})\b/g)].map(([, num]) => {
+      const lid = `${num}@lid`
+      const isLid = participants.some((p) => jidUtil.participantLid(p) === lid) || !!global.rpg[lid]
+      return isLid ? lid : `${num}@s.whatsapp.net`
+    })
+
+    const reply = (teks, { mentions, contextInfo, ...options } = {}) => {
       if (!teks) return
-      return sendMsg({ text: String(teks), contextInfo: { linkPreview: false, ...(options?.contextInfo || {}) } }, options)
+      const text = String(teks)
+      const tagged = mentions || mentionsIn(text)
+      return sendMsg({
+        text,
+        ...(tagged.length ? { mentions: tagged } : {}),
+        contextInfo: { linkPreview: false, ...(contextInfo || {}) }
+      }, options)
     }
 
     // === RIWAYAT PESAN (dipakai .w) ===
@@ -495,8 +516,12 @@ module.exports = async function ryzuHandler(ryzu, m) {
     }
 
     // === CHESS ===
-    const chessHandled = await chessHandler({ from, sender: senderId, text, reply })
+    const isReplyMsg = !!_baseMsg?.extendedTextMessage?.contextInfo?.stanzaId
+    const chessHandled = await chessHandler({ from, sender: senderId, text, reply, isReply: isReplyMsg })
     if (chessHandled) return
+
+    // === SUIT (pilihan dikirim lewat chat pribadi) ===
+    if (!isGroup && !isCmd && await handleSuitChoice({ ryzu, sender: senderId, text: bodyLow, reply })) return
 
     // mentionedJid bisa berisi LID (@lid) -> ubah ke nomor HP asli
     const rawMentionUser = _baseMsg?.extendedTextMessage?.contextInfo?.mentionedJid || []
@@ -520,6 +545,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
         quoted.viewOnceMessageV2Extension?.message ||
         quoted.viewOnceMessageV2?.message ||
         quoted.viewOnceMessage?.message ||
+        quoted.documentWithCaptionMessage?.message ||
         quoted
       : null
 
@@ -563,13 +589,13 @@ module.exports = async function ryzuHandler(ryzu, m) {
     }
 
     // === GAME OBJECTS ===
-    if (!ryzu.game) ryzu.game = {}
-    if (!ryzu.ttt) ryzu.ttt = {}
-    if (!ryzu.suit) ryzu.suit = {}
+    if (!ryzu.game) ryzu.game = global.gameRooms.game
+    if (!ryzu.ttt) ryzu.ttt = global.gameRooms.ttt
+    if (!ryzu.werewolf) ryzu.werewolf = global.gameRooms.werewolf
 
     // === TIC TAC TOE ===
     if (ryzu.ttt?.[from] && Object.keys(ryzu.ttt[from]).length > 0) {
-      let isReplyId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+      let isReplyId = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId;
       if (isReplyId && ryzu.ttt[from][isReplyId]) {
         const room = ryzu.ttt[from][isReplyId];
         
@@ -580,6 +606,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
           
           room.board[nomor] = senderId === room.p1 ? "X" : "O";
           room.turn = senderId === room.p1 ? room.p2 : room.p1;
+          room.lastMove = Date.now();
           
           const WIN_LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
           const checkWin = (b) => {
@@ -640,7 +667,7 @@ module.exports = async function ryzuHandler(ryzu, m) {
     // === GAME HANDLER ===
     if (ryzu.game[from] && Object.keys(ryzu.game[from]).length > 0 && body) {
 
-      let isReplyId = msg.message?.extendedTextMessage?.contextInfo?.stanzaId; 
+      let isReplyId = _baseMsg?.extendedTextMessage?.contextInfo?.stanzaId; 
       let activeGames = Object.values(ryzu.game[from]);
       let room = null;
 
@@ -672,8 +699,9 @@ module.exports = async function ryzuHandler(ryzu, m) {
           if (!isPremium && user.limit <= 0) return reply("❌ Limit habis!");
           if (!isPremium) { user.limit -= 1; funcs.saveRPG(senderId).catch(() => {}); }
           if (room.deskripsi) return reply(`💡 *PETUNJUK*\n\n${room.deskripsi}`);
-          const jaw = Array.isArray(room.jawaban) ? room.jawaban : room.jawaban;
-          const clue = jaw.replace(/[a-zA-Z]/g, (c, i) => i === 0 || jaw[i - 1] === " " ? c : "_");
+          const jaw = Array.isArray(room.jawaban) ? room.jawaban[0] : room.jawaban;
+          // Angka ikut ditutup, kalau tidak hint soal matematika = jawabannya
+          const clue = jaw.replace(/[a-zA-Z0-9]/g, (c, i) => i === 0 || jaw[i - 1] === " " ? c : "_");
           return reply(`💡 *HINT*\n\n${clue.toUpperCase()}`);
         }
 
@@ -735,11 +763,8 @@ module.exports = async function ryzuHandler(ryzu, m) {
             }
           } else {
             const targetJawaban = room.jawaban;
-            let benar = Array.isArray(targetJawaban)
-              ? targetJawaban.some((j) => bodyLow === j || similarity(bodyLow, j) >= 0.75)
-              : bodyLow === targetJawaban || similarity(bodyLow, targetJawaban) >= 0.75;
-
-            const getSimilarity = (ans, input) => similarity(input, ans)
+            // Jawaban angka harus tepat: "1234" dan "1235" 75% mirip tapi salah
+            const getSimilarity = (ans, input) => (room.tipe === "math" ? 0 : similarity(input, ans))
 
             let maxSim = 0
 

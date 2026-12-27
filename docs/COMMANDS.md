@@ -39,6 +39,7 @@ command), jadi yang tertulis di sini adalah yang benar-benar dikenali bot.
 | `.play <judul/link>` | | Semua | Cari & kirim audio YouTube | `BETABOTZ_KEY`, `ONEPUNYA_KEY` (opsional, fallback) |
 | `.ytmp3 <link>` | | Semua | YouTube ke MP3 | sama seperti `.play` |
 | `.ytmp4 <link>` | `.video` | Semua | YouTube ke MP4 | sama seperti `.play` |
+| `.tomp3` | `.toaudio` | Semua | Video jadi MP3: kirim video dengan caption `.tomp3`, atau balas videonya (maks 100 MB) | |
 | `.tiktok <link>` | `.tt`, `.ttdl` | Semua | Video TikTok tanpa watermark + audio asli | |
 | `.instagram <link>` | `.ig`, `.igdl` | Semua | Foto/video Instagram | |
 | `.facebook <link>` | `.fb`, `.fbdl` | Semua | Video Facebook | |
@@ -84,8 +85,8 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 |---|---|---|---|---|
 | `.ai <pertanyaan>` | `.tanya`, `.ask`, `.chatgpt`, `.gpt` | Semua | Tanya AI | `AI_API_KEY` |
 | `.aiimg <prompt>` | `.draw` | Semua | Buat gambar dengan AI | `HF_TOKEN` |
-| `.remini` | `.hd`, `.upscale` | Semua | Perjelas foto buram (reply foto) | `BETABOTZ_KEY` |
-| `.say <teks>` | `.tts`, `.vn` | Semua | Teks jadi suara | `ELEVENLABS_API_KEY`, `VOICE_ID` |
+| `.remini` | `.hd`, `.upscale` | Semua | Perjelas foto buram (reply foto). Tanpa key: resolusi naik 2x dan dipertajam, tanpa AI | `BETABOTZ_KEY` (opsional) |
+| `.say <teks>` | `.tts`, `.vn` | Semua | Teks jadi suara | `ELEVENLABS_API_KEY`, `VOICE_ID` (opsional) |
 | `.shimi on/off` | | Semua | Chatbot Shimi (gaya gaul) | `AI_API_KEY` |
 | `.simi on/off` | | Semua | Chatbot Simi (gaya ceria) | `AI_API_KEY` |
 
@@ -98,8 +99,8 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 | `.cuaca <kota>` | `.weather` | Semua | Info cuaca | |
 | `.kurs <dari> <ke>` | `.rate` | Semua | Konversi mata uang | |
 | `.quote` | `.motivasi` | Semua | Kutipan motivasi random | |
-| `.kamus <kata>` | `.define` | Semua | Arti kata (KBBI) | |
-| `.translate <kode> <teks>` | `.tr`, `.ts` | Semua | Terjemahkan teks | `VELIXS_KEY` |
+| `.kamus <kata>` | `.define` | Semua | Arti kata bahasa Inggris | |
+| `.translate <kode> <teks>` | `.tr`, `.ts` | Semua | Terjemahkan teks atau pesan yang dibalas, contoh `.tr en halo` | |
 | `.qr <teks/link>` | | Semua | Buat QR code | |
 | `.calc <rumus>` | | Semua | Kalkulator | |
 | `.shorturl <url>` | | Semua | Persingkat link | |
@@ -123,7 +124,7 @@ Watermark default memakai nomor bot (`+62 812-3456-7890`). Ubah lewat
 | `.tekateki` | | Semua | Teka-teki |
 | `.asahotak` | | Semua | Asah otak |
 | `.math <level>` | `.matematika`, `.hitungan` | Semua | Soal matematika |
-| `.chess <elo>` | | Semua | Catur lawan AI |
+| `.chess <elo>` / `.chess @lawan` | | Semua | Catur lawan AI atau teman |
 
 Saat kuis berjalan: balas jawaban langsung, `.hint` untuk petunjuk, `nyerah` untuk menyerah.
 
@@ -135,20 +136,21 @@ Semua lewat `.ww` (alias `.werewolf`). Dimainkan di grup.
 |---|---|
 | `.ww join <nama>` | Gabung room |
 | `.ww start` | Mulai permainan |
-| `.ww info` / `.wwstatus` | Cara main & status |
+| `.ww info` | Daftar role |
 | `.ww rules` | Aturan main |
-| `.ww cektim` / `.cektim` | Status tim |
-| `.ww kill <nama>` | (Werewolf, malam) bunuh target |
-| `.ww protect <nama>` | (Guardian, malam) lindungi target |
-| `.ww ramal <nama>` | (Seer, malam) intip role target |
-| `.ww vote <nama>` | Voting eliminasi |
+| `.ww cektim` / `.cektim` / `.wwstatus` | Status game dan nomor pemain |
+| `.ww kill <nomor>` | (Werewolf, malam, chat pribadi) bunuh target |
+| `.ww protect <nomor>` | (Guardian, malam, chat pribadi) lindungi target |
+| `.ww ramal <nomor>` | (Seer, malam, chat pribadi) intip role target |
+| `.ww vote <nomor>` | Voting eliminasi, di grup |
+| `.ww next` | Lewati diskusi siang |
 | `.ww out` | Keluar room |
 | `.ww reset` | Reset room |
 | `.ww leaderboard` | Peringkat Werewolf |
 | `.cekrole` | Ketik di grup game, role dikirim lewat private chat |
 | `.wwhelp` | Bantuan Werewolf |
 
-`<nama>` adalah nama yang dipakai pemain saat `.ww join`, bukan @tag.
+`<nomor>` adalah nomor pemain di `.ww cektim`. Nama pemain juga bisa, dan voting di grup bisa pakai @tag.
 Fase siang, voting, dan malam berganti otomatis dengan timer.
 
 ## 🎭 Fun

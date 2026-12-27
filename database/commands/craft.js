@@ -25,7 +25,7 @@ module.exports = {
 
         for (let k in req) {
             if ((user[k] || 0) < req[k])
-                kurang.push(`${k} (${req[k] - user[k]})`);
+                kurang.push(`${k} (${req[k] - (user[k] || 0)})`);
         }
 
         if (kurang.length)

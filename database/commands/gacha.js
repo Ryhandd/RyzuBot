@@ -1,4 +1,4 @@
-const { createItem } = require("../../lib/inventory");
+const { createItem, applyGachaItem } = require("../../lib/inventory");
 const { safeNum, addMoney } = require("../../lib/rpgUtils");
 
 module.exports = {
@@ -73,7 +73,7 @@ module.exports = {
             }
 
             const itemObj = createItem(reward, rarity);
-            user.inventory.push(itemObj);
+            applyGachaItem(user, itemObj);
 
             results.push(itemObj);
 

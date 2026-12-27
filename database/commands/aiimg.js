@@ -6,6 +6,8 @@ module.exports = {
   execute: async ({ ryzu, from, q, reply, msg }) => {
     if (!q) return reply("Mau digambarin apa?")
 
+    if (!process.env.HF_TOKEN) return reply("❌ Fitur ini belum aktif: HF_TOKEN belum diisi di .env bot.")
+
     await reply("⏳ Ryzu AI sedang menggambar...")
 
     try {

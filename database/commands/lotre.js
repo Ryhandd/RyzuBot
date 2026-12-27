@@ -32,7 +32,7 @@ module.exports = {
 
     // Beli tiket
     if (subcommand === "beli") {
-      const jml = Math.max(1, safeNum(args[1], 1))
+      const jml = Math.max(1, Math.floor(safeNum(args[1], 1)))
       const total = harga * jml
       if (user.money < total) return reply(`❌ Uang kurang! Butuh ${total.toLocaleString()} money.`)
       addMoney(user, -total)

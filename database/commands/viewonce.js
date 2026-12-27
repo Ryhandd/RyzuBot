@@ -1,9 +1,9 @@
 module.exports = {
     name: "retrieve",
     alias: ["q", "viewonce"],
-    execute: async ({ ryzu, from, msg, reply, funcs, quotedUser }) => {
+    execute: async ({ ryzu, from, msg, reply, funcs, quotedUser, quotedMsgCtx }) => {
         // 1. Ambil contextInfo dari pesan yang di-reply
-        const contextInfo = msg.message.extendedTextMessage?.contextInfo;
+        const contextInfo = quotedMsgCtx;
         const rawQuoted = contextInfo?.quotedMessage;
         
         if (!rawQuoted) return reply("Reply pesan sekali lihatnya.");
@@ -17,7 +17,10 @@ module.exports = {
         else if (rawQuoted.viewOnceMessage?.message) {
             content = rawQuoted.viewOnceMessage.message;
         }
-        else if (rawQuoted.imageMessage?.viewOnce || rawQuoted.videoMessage?.viewOnce) {
+        else if (rawQuoted.viewOnceMessageV2Extension?.message) {
+            content = rawQuoted.viewOnceMessageV2Extension.message;
+        }
+        else if (rawQuoted.audioMessage?.viewOnce || rawQuoted.imageMessage?.viewOnce || rawQuoted.videoMessage?.viewOnce) {
             content = rawQuoted;
         }
 
@@ -26,6 +29,11 @@ module.exports = {
         try {
             const isImage = content.imageMessage;
             const isVideo = content.videoMessage;
+
+            if (content.audioMessage) {
+                const audio = await funcs.downloadMedia(content.audioMessage, 'audio');
+                return await ryzu.sendMessage(from, { audio, mimetype: content.audioMessage.mimetype || 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg });
+            }
 
             if (!isImage && !isVideo) return reply("❌ Format media tidak didukung.");
 
@@ -57,7 +65,7 @@ module.exports = {
 
         } catch (e) {
             console.error("Error Q:", e);
-            reply("❌ Gagal download. Pastikan fungsi downloadMedia sudah lu tambahin di ryzu.js dan bot punya akses internet stabil.");
+            reply("❌ Gagal download. Medianya mungkin sudah dibuka atau kedaluwarsa.");
         }
     }
 };

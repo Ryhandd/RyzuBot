@@ -137,6 +137,16 @@ async function animatedWebpToMp4(buffer) {
   })
 }
 
+/** Frame pertama stiker animasi (rgba), atau null kalau stikernya tidak bergerak. */
+async function firstFrame(buffer) {
+  await webp.Image.initLib()
+  const img = new webp.Image()
+  await img.load(buffer)
+  if (!img.frames?.length) return null
+  const { width, height } = img.frames[0]
+  return { width, height, data: Buffer.from(await img.getFrameData(0)) }
+}
+
 // ================= UTIL =================
 async function genBrat(text, outPath) {
   const url = `https://api.siputzx.my.id/api/m/brat?text=${encodeURIComponent(text)}`
@@ -456,6 +466,12 @@ module.exports = {
         const image = await withTmpDir(async (dir) => {
           const input = path.join(dir, "in.webp")
           const output = path.join(dir, "out.png")
+          const frame = await firstFrame(buffer)
+          if (frame) {
+            fs.writeFileSync(input, frame.data)
+            await runFfmpeg(["-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${frame.width}x${frame.height}`, "-i", input, "-frames:v", "1", output])
+            return fs.readFileSync(output)
+          }
           fs.writeFileSync(input, buffer)
           await runFfmpeg(["-y", "-i", input, output])
           return fs.readFileSync(output)

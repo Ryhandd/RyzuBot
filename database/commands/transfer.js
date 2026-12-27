@@ -15,7 +15,7 @@ module.exports = {
         if (!to) return reply("❌ Data penerima tidak ditemukan.");
 
         const item = args[0]?.toLowerCase();
-        const amount = safeNum(args[1]);
+        const amount = Math.floor(safeNum(args[1]));
         const canTf = [
             'money', 'diamond', 'emas', 'besi',
             'batu', 'kayu', 'umpan', 'potion',

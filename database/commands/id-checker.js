@@ -17,8 +17,8 @@ module.exports = {
         }
 
         // Ambil input dari args dengan aman
-        const subCommand = args.toLowerCase()
-        const targetId = args
+        const subCommand = args[0].toLowerCase()
+        const targetId = args.slice(1).join(" ")
         let gameName = ""
 
         switch (subCommand) {

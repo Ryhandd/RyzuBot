@@ -32,7 +32,7 @@ async function check(group, name, fn) {
   console.log(`${r.ok ? "✅" : "❌"} ${pad(group, 12)} ${pad(name, 28)} ${pad(r.ms + "ms", 8)} ${String(r.info).slice(0, 90)}`)
 }
 
-const get = (url, opts = {}) => axios.get(url, { timeout: 30000, headers: { "User-Agent": "Mozilla/5.0" }, ...opts })
+const get = (url, opts = {}) => axios.get(url, { timeout: 30000, headers: { "User-Agent": "RyzuBot/2.5 (WhatsApp bot)" }, ...opts })
 const expect = (cond, msg) => { if (!cond) throw new Error(msg) }
 
 async function main() {
@@ -76,7 +76,7 @@ async function main() {
     [".genshin", "genshin.jmp.blue", () => get("https://genshin.jmp.blue/characters"), (d) => Array.isArray(d)],
     [".genshin", "github data (cadangan)", () => get("https://raw.githubusercontent.com/genshindev/api/master/assets/data/characters/albedo/en.json"), (d) => d.name],
     [".waifu", "waifu.im", () => get("https://api.waifu.im/images?included_tags=waifu"), (d) => d.images || d.items],
-    [".waifu", "waifu.pics (cadangan)", () => get("https://api.waifu.pics/sfw/waifu"), (d) => d.url],
+    [".waifu", "nekos.best (cadangan)", () => get("https://nekos.best/api/v2/waifu?amount=1"), (d) => d.results?.[0]?.url],
     [".nekosia", "nekosia.cat", () => get("https://api.nekosia.cat/api/v1/images/catgirl"), (d) => d.success !== false],
     [".nekosia", "nekos.best (cadangan)", () => get("https://nekos.best/api/v2/neko?amount=1"), (d) => d.results?.[0]?.url],
     [".meme", "meme-api.com", () => get("https://meme-api.com/gimme/indonesia"), (d) => d.url],
@@ -88,9 +88,9 @@ async function main() {
     [".say", "google tts", () => get("https://translate.google.com/translate_tts?ie=UTF-8&q=halo&tl=id&client=tw-ob", { responseType: "arraybuffer" }), (d) => d.byteLength > 500],
     ...["savefrom", "sssinstagram", "igram", "fastdl"].map((ep) => [".ig", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.instagram.com/p/CgK7Hh_O7j_/")), (d) => d.status]),
     ...["savefrom", "facebook"].map((ep) => [".fb", `siputzx ${ep}`, () => get(`https://api.siputzx.my.id/api/d/${ep}?url=` + encodeURIComponent("https://www.facebook.com/watch/?v=1015321325432543")), (d) => d.status]),
+    [".translate", "google translate", () => get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=id&dt=t&q=hello"), (d) => d?.[0]?.[0]?.[0]],
     [".brat", "siputzx brat", () => get("https://api.siputzx.my.id/api/m/brat?text=halo", { responseType: "arraybuffer" }), (d) => d.byteLength > 500]
   ]
-  if (process.env.VELIXS_KEY) simple.push([".translate", "velixs translate", () => get("https://api.velixs.com/google-translate?text=hello&to=id&apikey=" + process.env.VELIXS_KEY), (d) => d])
   for (const [group, name, req, valid] of simple) {
     await check(group, name, async () => {
       const res = await req()

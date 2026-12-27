@@ -29,11 +29,11 @@ dipakai dua instance sekaligus.
 
 | Kategori | Isi |
 |---|---|
-| 🎵 **Downloader** | YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd, dengan beberapa provider cadangan dan yt-dlp sebagai fallback |
+| 🎵 **Downloader** | YouTube (MP3/MP4), TikTok, Instagram, Facebook, Spotify, MediaFire, Scribd, video ke MP3 (`.tomp3`), dengan beberapa provider cadangan dan yt-dlp sebagai fallback |
 | 🧷 **Sticker** | Gambar/video ke sticker, meme, quote card, brat, dan sticker bersuara (`.sa`, audio maks 25 detik, lebih panjang dipotong otomatis) |
 | 🤖 **AI** | Tanya jawab, chatbot Shimi/Simi, buat gambar, perjelas foto, text-to-speech |
 | 🧰 **Tools** | Terjemahan, kalkulator, cuaca, kurs, kamus, dan utilitas lain |
-| 🎲 **Game** | Tebak-tebakan, tic-tac-toe, suit, Family 100, catur melawan AI, Werewolf multiplayer |
+| 🎲 **Game** | Tebak-tebakan, tic-tac-toe, suit, Family 100, catur melawan AI atau teman, Werewolf multiplayer |
 | ⚔️ **RPG & Ekonomi** | Adventure, mining, fishing, crafting, toko, investasi, gacha, leaderboard |
 | 👥 **Admin Grup** | Kick, add, promote/demote, tagall, hidetag, hapus pesan |
 | 👑 **Owner** | Perintah khusus pemilik bot |
@@ -125,10 +125,10 @@ Salin [`.env.example`](.env.example) menjadi `.env`, lalu isi nilainya.
 |---|---|
 | `AI_BASE_URL`, `AI_MODEL` | Endpoint dan model AI (default ada di `.env.example`) |
 | `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Fallback AI |
-| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`). `BETABOTZ_KEY` juga wajib untuk `.remini` |
+| `BETABOTZ_KEY`, `ONEPUNYA_KEY` | Downloader YouTube (`.play`, `.ytmp3`, `.ytmp4`). `BETABOTZ_KEY` juga dipakai `.remini` |
 | `AI_DAILY_PER_USER`, `AI_DAILY_TOTAL` | Batas pemakaian AI per hari (default 30 per orang, 500 total) |
 | `HISTORY_HOURS` | Lama riwayat pesan untuk `.w` disimpan, default 24 jam |
-| `VELIXS_KEY` | `.translate`, `.id` |
+| `VELIXS_KEY` | `.id` |
 | `HF_TOKEN` | `.aiimg` |
 | `ELEVENLABS_API_KEY`, `VOICE_ID` | `.say` (text-to-speech) |
 | `STICKER_PACK`, `STICKER_AUTHOR` | Watermark sticker (default: nomor bot) |
@@ -189,7 +189,7 @@ cd /opt/ryzubot/RyzuBot && git pull && npm install --omit=dev && sudo systemctl 
 
 | Perintah | Isi |
 |---|---|
-| `npm test` | Smoke test **semua command dan alias** (offline), test menu, dan test downloader dengan API palsu |
+| `npm test` | Smoke test **semua command dan alias** (offline), test perilaku fitur, test menu, dan test downloader dengan API palsu |
 | `npm run test:sec` | Regresi keamanan dan data RPG (offline) |
 | `npm run test:live` | Cek **live** semua API pihak ketiga dari server/PC bot, untuk melihat provider mana yang hidup atau mati |
 | `npm run test:ytdlp` | Cek yt-dlp terpasang dan bisa download serta konversi ke MP3 |
